@@ -1,7 +1,23 @@
-import { ArrowRight, Box, Building2, Lock, Monitor, RefreshCw, Shuffle, Smartphone, User, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Box,
+  Building2,
+  Check,
+  Copy,
+  Link2,
+  Lock,
+  Monitor,
+  Radio,
+  RefreshCw,
+  Server,
+  Shuffle,
+  Smartphone,
+  User,
+  Users,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fetchActiveRooms, hasCustomMpServer, isVercelHost } from '../game/mpConfig';
-import { MP_DEFAULT_ROOM, type AppGameMode, type MpRoomSummary } from '../game/mpTypes';
+import { MP_DEFAULT_ROOM, type AppGameMode, type MpRoomSummary, type MpTransportMode } from '../game/mpTypes';
 import {
   computeLevelFromXp,
   loadProgression,
@@ -17,9 +33,16 @@ interface PlatformModalProps {
   initialGameMode: AppGameMode;
   initialName: string;
   initialMapTheme: MapTheme;
+  initialRoomCode?: string;
+  initialTransport?: MpTransportMode;
   onMapThemeChange: (theme: MapTheme) => void;
   onStartSolo: (platform: PlatformMode) => void;
-  onStartMultiplayer: (platform: PlatformMode, name: string, roomCode: string) => void;
+  onStartMultiplayer: (
+    platform: PlatformMode,
+    name: string,
+    roomCode: string,
+    transport: MpTransportMode
+  ) => void;
 }
 
 function generateRoomCode(): string {
@@ -36,15 +59,23 @@ export function PlatformModal({
   initialGameMode,
   initialName,
   initialMapTheme,
+  initialRoomCode,
+  initialTransport,
   onMapThemeChange,
   onStartSolo,
   onStartMultiplayer,
 }: PlatformModalProps) {
+  const defaultTransport: MpTransportMode =
+    initialTransport ?? (isVercelHost() && !hasCustomMpServer() ? 'p2p-host' : 'p2p-host');
   const [gameMode, setGameMode] = useState<AppGameMode>(initialGameMode);
+  const [transport, setTransport] = useState<MpTransportMode>(defaultTransport);
   const [platform, setPlatform] = useState<PlatformMode>(initialMode);
   const [mapTheme, setMapTheme] = useState<MapTheme>(initialMapTheme);
   const [name, setName] = useState<string>(initialName);
-  const [roomCode, setRoomCode] = useState<string>(MP_DEFAULT_ROOM);
+  const [roomCode, setRoomCode] = useState<string>(() =>
+    initialRoomCode ? initialRoomCode : defaultTransport === 'p2p-host' ? generateRoomCode() : MP_DEFAULT_ROOM
+  );
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rooms, setRooms] = useState<MpRoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
@@ -75,11 +106,32 @@ export function PlatformModal({
   };
 
   useEffect(() => {
-    if (gameMode !== 'multiplayer') return;
+    if (gameMode !== 'multiplayer' || transport !== 'ws') return;
     fetchRooms();
     const timer = window.setInterval(fetchRooms, 4000);
     return () => window.clearInterval(timer);
-  }, [gameMode]);
+  }, [gameMode, transport]);
+
+  const handleSwitchTransport = (next: MpTransportMode) => {
+    setTransport(next);
+    setError(null);
+    if (next === 'p2p-host' && (roomCode === MP_DEFAULT_ROOM || roomCode.trim().length < 2)) {
+      setRoomCode(generateRoomCode());
+    } else if (next === 'ws' && roomCode.trim().length < 2) {
+      setRoomCode(MP_DEFAULT_ROOM);
+    }
+  };
+
+  const handleCopyInvite = (kind: 'code' | 'link') => {
+    const clean = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || generateRoomCode();
+    const text =
+      kind === 'code'
+        ? clean
+        : `${window.location.origin}${window.location.pathname}?sala=${encodeURIComponent(clean)}`;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(kind);
+    window.setTimeout(() => setCopied((cur) => (cur === kind ? null : cur)), 1800);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,9 +145,13 @@ export function PlatformModal({
       setError('Digite seu nome para entrar no multiplayer.');
       return;
     }
-    const cleanRoom = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || MP_DEFAULT_ROOM;
+    const cleanRoom = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    if (transport !== 'ws' && cleanRoom.length < 2) {
+      setError('Digite um código de sala com pelo menos 2 letras/números.');
+      return;
+    }
     setError(null);
-    onStartMultiplayer(platform, cleanName, cleanRoom);
+    onStartMultiplayer(platform, cleanName, cleanRoom || MP_DEFAULT_ROOM, transport);
   };
 
   return (
@@ -184,9 +240,52 @@ export function PlatformModal({
           </button>
         </div>
 
-        {/* Multiplayer Name + Room fields */}
+        {/* Multiplayer Mode, Name & Room fields */}
         {gameMode === 'multiplayer' && (
-          <div className="mt-4 space-y-3 rounded-xl border border-emerald-500/25 bg-[#080D16] p-4">
+          <div className="mt-4 space-y-3 rounded-xl border border-emerald-500/25 bg-[#080D16] p-3.5 sm:p-4">
+            {/* Connection Type Picker: P2P Host / P2P Guest / WebSocket Server */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSwitchTransport('p2p-host')}
+                className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${
+                  transport === 'p2p-host'
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                    : 'border-slate-800 bg-[#0F1625] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                }`}
+              >
+                <Radio className="h-3.5 w-3.5" />
+                <span className="text-[10px] font-bold leading-tight">Criar P2P</span>
+                <span className="text-[8px] opacity-80 leading-tight">Você é o Host</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchTransport('p2p-guest')}
+                className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${
+                  transport === 'p2p-guest'
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                    : 'border-slate-800 bg-[#0F1625] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span className="text-[10px] font-bold leading-tight">Entrar P2P</span>
+                <span className="text-[8px] opacity-80 leading-tight">Usar código</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchTransport('ws')}
+                className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${
+                  transport === 'ws'
+                    ? 'border-amber-400 bg-amber-500/18 text-amber-200'
+                    : 'border-slate-800 bg-[#0F1625] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                }`}
+              >
+                <Server className="h-3.5 w-3.5" />
+                <span className="text-[10px] font-bold leading-tight">Servidor</span>
+                <span className="text-[8px] opacity-80 leading-tight">Salas públicas</span>
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
                 <label htmlFor="start-mp-name" className="block text-[10px] font-bold tracking-wider text-slate-300 mb-1">
@@ -210,16 +309,18 @@ export function PlatformModal({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label htmlFor="start-mp-room" className="text-[10px] font-bold tracking-wider text-slate-300">
-                    SALA
+                    {transport === 'p2p-guest' ? 'CÓDIGO DO HOST' : 'SALA'}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setRoomCode(generateRoomCode())}
-                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-400 hover:text-sky-300 cursor-pointer"
-                  >
-                    <Shuffle className="h-2.5 w-2.5" />
-                    Nova
-                  </button>
+                  {transport !== 'p2p-guest' && (
+                    <button
+                      type="button"
+                      onClick={() => setRoomCode(generateRoomCode())}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-400 hover:text-sky-300 cursor-pointer"
+                    >
+                      <Shuffle className="h-2.5 w-2.5" />
+                      Nova
+                    </button>
+                  )}
                 </div>
                 <input
                   id="start-mp-room"
@@ -227,61 +328,95 @@ export function PlatformModal({
                   maxLength={10}
                   value={roomCode}
                   onChange={(e) => setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                  placeholder="GERAL"
+                  placeholder={transport === 'p2p-guest' ? 'EX: Z4K9P' : 'GERAL'}
                   className="w-full rounded-lg border border-slate-700 bg-[#0F1625] px-3 py-2.5 font-mono-num text-sm font-bold tracking-wider text-amber-300 placeholder-slate-500 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-500/25"
                 />
               </div>
             </div>
 
-            {/* Active Rooms */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[10px] font-bold tracking-wider text-slate-400">SALAS ATIVAS</span>
-                <button
-                  type="button"
-                  onClick={fetchRooms}
-                  className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <RefreshCw className={`h-2.5 w-2.5 ${loadingRooms ? 'animate-spin' : ''}`} />
-                  Atualizar
-                </button>
+            {transport === 'p2p-host' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-2">
+                <p className="text-[11px] text-emerald-200/90 leading-snug">
+                  Seu aparelho vira o <strong className="text-white">Host da sala</strong> (funciona grátis, sem servidor).
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInvite('code')}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    {copied === 'code' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    {copied === 'code' ? 'Copiado!' : 'Código'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInvite('link')}
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    {copied === 'link' ? <Check className="h-3 w-3" /> : <Link2 className="h-3 w-3" />}
+                    {copied === 'link' ? 'Link copiado!' : 'Link'}
+                  </button>
+                </div>
               </div>
-              {serverUnavailable ? (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
-                  {isVercelHost() && !hasCustomMpServer()
-                    ? 'A Vercel não executa servidor WebSocket em tempo real. Configure VITE_MP_SERVER_URL apontando para um servidor Node (ex.: Render, Railway ou Fly.io) para liberar o online aqui.'
-                    : 'Servidor multiplayer indisponível neste endereço no momento. Você pode jogar normalmente no Single Player.'}
+            )}
+
+            {transport === 'p2p-guest' && (
+              <div className="rounded-lg border border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px] leading-snug text-sky-200/90">
+                Peça o código da sala para quem clicou em <strong>Criar P2P</strong> (ou abra o link de convite).
+              </div>
+            )}
+
+            {/* Active Rooms (only when using WebSocket server) */}
+            {transport === 'ws' && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[10px] font-bold tracking-wider text-slate-400">SALAS ATIVAS</span>
+                  <button
+                    type="button"
+                    onClick={fetchRooms}
+                    className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw className={`h-2.5 w-2.5 ${loadingRooms ? 'animate-spin' : ''}`} />
+                    Atualizar
+                  </button>
                 </div>
-              ) : rooms.length === 0 ? (
-                <div className="rounded-lg border border-slate-800/80 bg-[#0F1625]/60 px-3 py-2 text-center text-[11px] text-slate-500">
-                  Nenhuma sala aberta agora — entre na sala <strong className="text-amber-300">{roomCode || 'GERAL'}</strong> para criar!
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {rooms.map((r) => (
-                    <button
-                      key={r.code}
-                      type="button"
-                      onClick={() => setRoomCode(r.code)}
-                      className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-mono-num cursor-pointer transition-colors ${
-                        roomCode === r.code
-                          ? 'border-emerald-500/60 bg-emerald-950/35 text-white'
-                          : 'border-slate-800 bg-[#0F1625] text-slate-300 hover:border-slate-600'
-                      }`}
-                    >
-                      <span className="font-bold text-amber-300">{r.code}</span>
-                      <span className="text-emerald-400">
-                        {r.playerCount}/{r.maxPlayers}
-                      </span>
-                      <span className="text-slate-500">Onda {r.wave}</span>
-                      <span className="text-[10px] text-sky-400/90">
-                        {r.mapTheme === 'classic' ? 'Clássico' : 'Cidade'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                {serverUnavailable ? (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+                    {isVercelHost() && !hasCustomMpServer()
+                      ? 'Sem servidor WebSocket nesta hospedagem. Use "Criar P2P" ou "Entrar P2P" logo acima para jogar online grátis!'
+                      : 'Servidor multiplayer indisponível neste endereço no momento. Você pode usar o modo P2P ou jogar no Single Player.'}
+                  </div>
+                ) : rooms.length === 0 ? (
+                  <div className="rounded-lg border border-slate-800/80 bg-[#0F1625]/60 px-3 py-2 text-center text-[11px] text-slate-500">
+                    Nenhuma sala aberta agora — entre na sala <strong className="text-amber-300">{roomCode || 'GERAL'}</strong> para criar!
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {rooms.map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => setRoomCode(r.code)}
+                        className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-mono-num cursor-pointer transition-colors ${
+                          roomCode === r.code
+                            ? 'border-emerald-500/60 bg-emerald-950/35 text-white'
+                            : 'border-slate-800 bg-[#0F1625] text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <span className="font-bold text-amber-300">{r.code}</span>
+                        <span className="text-emerald-400">
+                          {r.playerCount}/{r.maxPlayers}
+                        </span>
+                        <span className="text-slate-500">Onda {r.wave}</span>
+                        <span className="text-[10px] text-sky-400/90">
+                          {r.mapTheme === 'classic' ? 'Clássico' : 'Cidade'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

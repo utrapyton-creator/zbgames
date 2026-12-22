@@ -337,6 +337,8 @@ export interface MpSquadMemberHud {
   isSelf: boolean;
 }
 
+export type MpTransportMode = 'ws' | 'p2p-host' | 'p2p-guest';
+
 export interface MpSessionInfo {
   playerName: string;
   roomCode: string;
@@ -348,6 +350,7 @@ export interface MpSessionInfo {
   selfRespawnTimer: number;
   selfReviveProgress: number;
   hasSnapshot: boolean;
+  transport?: MpTransportMode;
 }
 
 export type AppGameMode = 'solo' | 'multiplayer';

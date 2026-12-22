@@ -15,7 +15,7 @@ import { ShopModal } from './components/ShopModal';
 import { SoundEngine } from './game/audio';
 import { GameEngine } from './game/engine';
 import { MultiplayerEngine } from './game/mpEngine';
-import type { AppGameMode, MpSessionInfo } from './game/mpTypes';
+import type { AppGameMode, MpSessionInfo, MpTransportMode } from './game/mpTypes';
 import {
   loadHighScores,
   loadMapTheme,
@@ -38,9 +38,21 @@ export default function App() {
   const initialPrefRef = useRef(loadPlatformPreference());
   const initialMutedRef = useRef(loadMuted());
 
-  const [gameMode, setGameMode] = useState<AppGameMode>('solo');
+  const inviteCodeRef = useRef<string | undefined>(undefined);
+  if (inviteCodeRef.current === undefined && typeof window !== 'undefined') {
+    const raw = new URLSearchParams(window.location.search).get('sala') || '';
+    const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    inviteCodeRef.current = cleaned.length >= 2 ? cleaned : '';
+  }
+  const hasInviteCode = Boolean(inviteCodeRef.current);
+
+  const [gameMode, setGameMode] = useState<AppGameMode>(() => (hasInviteCode ? 'multiplayer' : 'solo'));
   const [showMpLobby, setShowMpLobby] = useState(false);
-  const [mpJoinConfig, setMpJoinConfig] = useState<{ name: string; roomCode: string } | null>(null);
+  const [mpJoinConfig, setMpJoinConfig] = useState<{
+    name: string;
+    roomCode: string;
+    transport: MpTransportMode;
+  } | null>(null);
   const [savedName, setSavedName] = useState<string>(() => loadPlayerName());
   const [mpSession, setMpSession] = useState<MpSessionInfo | null>(null);
   const [mpConnectError, setMpConnectError] = useState<string | null>(null);
@@ -121,7 +133,8 @@ export default function App() {
             setMpConnectError(msg);
           },
         },
-        mapTheme
+        mapTheme,
+        mpJoinConfig.transport
       );
       mpEngineRef.current = mpEngine;
       mpEngine.setPhase('playing');
@@ -205,7 +218,12 @@ export default function App() {
     soloEngineRef.current?.setPhase('playing');
   };
 
-  const handleStartMultiplayer = (mode: PlatformMode, name: string, roomCode: string) => {
+  const handleStartMultiplayer = (
+    mode: PlatformMode,
+    name: string,
+    roomCode: string,
+    transport: MpTransportMode
+  ) => {
     setPlatformMode(mode);
     savePlatformPreference(mode, true);
     savePlayerName(name);
@@ -215,7 +233,7 @@ export default function App() {
     setMpSession(null);
     setShowMpLobby(false);
     setPhase('playing');
-    setMpJoinConfig({ name, roomCode });
+    setMpJoinConfig({ name, roomCode, transport });
     setGameMode('multiplayer');
   };
 
@@ -226,14 +244,14 @@ export default function App() {
     soloEngineRef.current?.setPhase('paused_help');
   };
 
-  const handleJoinMultiplayer = (name: string, roomCode: string) => {
+  const handleJoinMultiplayer = (name: string, roomCode: string, transport: MpTransportMode) => {
     savePlayerName(name);
     setSavedName(name);
     setMpConnectError(null);
     setMpSession(null);
     setShowMpLobby(false);
     setPhase('playing');
-    setMpJoinConfig({ name, roomCode });
+    setMpJoinConfig({ name, roomCode, transport });
     setGameMode('multiplayer');
   };
 
@@ -361,10 +379,16 @@ export default function App() {
             <div className="w-full max-w-sm rounded-2xl border border-emerald-500/30 bg-[#0B101B]/95 p-6 text-center shadow-2xl">
               <Loader2 className="mx-auto mb-3 h-8 w-8 animate-spin text-emerald-400" />
               <h2 className="font-display text-lg font-bold tracking-wide text-white">
-                Conectando à sala {mpJoinConfig?.roomCode || 'GERAL'}...
+                {mpJoinConfig?.transport === 'p2p-host'
+                  ? `Abrindo sala P2P ${mpJoinConfig?.roomCode}...`
+                  : `Conectando à sala ${mpJoinConfig?.roomCode || 'GERAL'}...`}
               </h2>
               <p className="mt-1.5 text-xs text-slate-400">
-                Aguardando resposta do servidor multiplayer em tempo real.
+                {mpJoinConfig?.transport === 'p2p-guest'
+                  ? 'Conectando diretamente ao dispositivo do Host via WebRTC.'
+                  : mpJoinConfig?.transport === 'p2p-host'
+                  ? 'Preparando a sala direta no seu dispositivo.'
+                  : 'Aguardando resposta do servidor multiplayer em tempo real.'}
               </p>
               <button
                 type="button"
@@ -474,6 +498,8 @@ export default function App() {
           initialGameMode={gameMode}
           initialName={savedName}
           initialMapTheme={mapTheme}
+          initialRoomCode={inviteCodeRef.current || undefined}
+          initialTransport={hasInviteCode ? 'p2p-guest' : undefined}
           onMapThemeChange={handleMapThemeChange}
           onStartSolo={handleStartSolo}
           onStartMultiplayer={handleStartMultiplayer}

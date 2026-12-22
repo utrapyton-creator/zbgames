@@ -339,6 +339,12 @@ export function HudOverlay({
                 >
                   <Users className="h-3 w-3" />
                   <span>{mpSession.roomCode}</span>
+                  {mpSession.transport === 'p2p-host' && (
+                    <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[8px] text-emerald-300">HOST</span>
+                  )}
+                  {mpSession.transport === 'p2p-guest' && (
+                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">P2P</span>
+                  )}
                   {copiedCode ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5 opacity-75" />}
                 </button>
                 <span className="font-mono-num text-[10px] text-slate-400">
@@ -464,6 +470,12 @@ export function HudOverlay({
                 >
                   <Users className="h-3 w-3" />
                   <span>SALA {mpSession.roomCode}</span>
+                  {mpSession.transport === 'p2p-host' && (
+                    <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[8px] text-emerald-300">HOST</span>
+                  )}
+                  {mpSession.transport === 'p2p-guest' && (
+                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">P2P</span>
+                  )}
                   {copiedCode ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3 opacity-75" />}
                 </button>
                 <span className="font-mono-num text-[10px] text-slate-400 whitespace-nowrap">

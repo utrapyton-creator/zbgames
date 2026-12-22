@@ -19,7 +19,9 @@ import type {
   MpServerMessage,
   MpSessionInfo,
   MpSnapshotPayload,
+  MpTransportMode,
 } from './mpTypes';
+import { P2PGuestTransport, P2PHostTransport } from './p2pTransport';
 import { GameRenderer } from './renderer';
 import { loadProgression, type PlayerSkinId } from './progression';
 import { saveHighScores } from './storage';
@@ -63,6 +65,9 @@ export class MultiplayerEngine {
   private callbacks: MpEngineCallbacks;
 
   private ws: WebSocket | null = null;
+  private p2pHost: P2PHostTransport | null = null;
+  private p2pGuest: P2PGuestTransport | null = null;
+  private transportMode: MpTransportMode = 'ws';
   private playerName = '';
   private roomCode = 'GERAL';
   private playerId: string | null = null;
@@ -120,7 +125,8 @@ export class MultiplayerEngine {
     playerName: string,
     roomCode: string,
     callbacks: MpEngineCallbacks,
-    initialMapTheme: MapTheme = 'city'
+    initialMapTheme: MapTheme = 'city',
+    transportMode: MpTransportMode = 'ws'
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -130,6 +136,7 @@ export class MultiplayerEngine {
     this.sound = sound;
     this.platformMode = platformMode;
     this.mapTheme = initialMapTheme;
+    this.transportMode = transportMode;
     this.playerName = playerName.trim().slice(0, 18);
     this.roomCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'GERAL';
     this.callbacks = callbacks;
@@ -223,6 +230,84 @@ export class MultiplayerEngine {
 
   private connect(): void {
     if (this.intentionalClose || this.failedReported) return;
+
+    if (this.transportMode === 'p2p-host') {
+      this.localSkinId = loadProgression().selectedSkin;
+      const host = new P2PHostTransport(
+        this.roomCode,
+        this.mapTheme,
+        this.playerName,
+        this.localSkinId,
+        {
+          onOpen: () => {
+            if (this.intentionalClose) return;
+            this.connected = true;
+            this.reconnecting = false;
+            this.hasConnectedOnce = true;
+            this.emitSession();
+            this.callbacks.onToast(`Sala ${this.roomCode} aberta! Compartilhe o código.`, '#34D399');
+          },
+          onMessage: (msg) => {
+            this.handleServerMessage(msg);
+          },
+          onError: (message) => {
+            if (this.intentionalClose || this.failedReported) return;
+            this.failedReported = true;
+            this.connected = false;
+            this.emitSession();
+            this.callbacks.onError(message);
+          },
+          onClose: () => {
+            this.connected = false;
+            this.emitSession();
+          },
+        }
+      );
+      this.p2pHost = host;
+      host.start();
+      return;
+    }
+
+    if (this.transportMode === 'p2p-guest') {
+      const guest = new P2PGuestTransport(this.roomCode, {
+        onOpen: () => {
+          if (this.intentionalClose) return;
+          this.connected = true;
+          this.reconnecting = false;
+          this.hasConnectedOnce = true;
+          this.localSkinId = loadProgression().selectedSkin;
+          this.sendRaw({
+            type: 'join',
+            name: this.playerName,
+            roomCode: this.roomCode,
+            skinId: this.localSkinId,
+            mapTheme: this.mapTheme,
+          });
+          this.emitSession();
+        },
+        onMessage: (msg) => {
+          this.handleServerMessage(msg);
+        },
+        onError: (message) => {
+          if (this.intentionalClose || this.failedReported) return;
+          this.failedReported = true;
+          this.connected = false;
+          this.emitSession();
+          this.callbacks.onError(message);
+        },
+        onClose: (reason) => {
+          if (this.intentionalClose || this.failedReported) return;
+          this.failedReported = true;
+          this.connected = false;
+          this.emitSession();
+          this.callbacks.onError(reason || 'A conexão com o Host foi encerrada.');
+        },
+      });
+      this.p2pGuest = guest;
+      guest.start();
+      return;
+    }
+
     if (!this.hasConnectedOnce) {
       this.initialAttempts += 1;
       if (this.initialAttempts > 2) {
@@ -293,6 +378,14 @@ export class MultiplayerEngine {
   }
 
   private sendRaw(msg: MpClientMessage): void {
+    if (this.transportMode === 'p2p-host') {
+      this.p2pHost?.send(msg);
+      return;
+    }
+    if (this.transportMode === 'p2p-guest') {
+      this.p2pGuest?.send(msg);
+      return;
+    }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify(msg));
@@ -478,6 +571,14 @@ export class MultiplayerEngine {
     if (this.ws) {
       this.ws.close();
       this.ws = null;
+    }
+    if (this.p2pHost) {
+      this.p2pHost.close();
+      this.p2pHost = null;
+    }
+    if (this.p2pGuest) {
+      this.p2pGuest.close();
+      this.p2pGuest = null;
     }
     window.removeEventListener('resize', this.handleResize);
     this.input.detach();
@@ -1089,6 +1190,7 @@ export class MultiplayerEngine {
       selfRespawnTimer: me?.respawnTimer ?? 0,
       selfReviveProgress: me?.reviveProgress ?? 0,
       hasSnapshot: Boolean(snap),
+      transport: this.transportMode,
     });
   }
 }
