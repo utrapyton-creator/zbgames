@@ -1,7 +1,6 @@
-import { ArrowRight, Check, Copy, Link2, Radio, RefreshCw, Server, Shuffle, Users, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { fetchActiveRooms, hasCustomMpServer, isVercelHost } from '../game/mpConfig';
-import { MP_DEFAULT_ROOM, type MpRoomSummary, type MpTransportMode } from '../game/mpTypes';
+import { ArrowRight, Check, Copy, Link2, Radio, Shuffle, Users, X } from 'lucide-react';
+import { useState } from 'react';
+import { MP_DEFAULT_ROOM, type MpTransportMode } from '../game/mpTypes';
 
 interface MultiplayerLobbyModalProps {
   initialName: string;
@@ -24,35 +23,12 @@ export function MultiplayerLobbyModal({ initialName, onJoin, onCancel }: Multipl
   const [roomCode, setRoomCode] = useState(() => generateRoomCode());
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [rooms, setRooms] = useState<MpRoomSummary[]>([]);
-  const [loadingRooms, setLoadingRooms] = useState(false);
-  const [serverUnavailable, setServerUnavailable] = useState(false);
-
-  const fetchRooms = async () => {
-    setLoadingRooms(true);
-    try {
-      const result = await fetchActiveRooms();
-      setRooms(result.rooms);
-      setServerUnavailable(result.serverUnavailable);
-    } finally {
-      setLoadingRooms(false);
-    }
-  };
-
-  useEffect(() => {
-    if (transport !== 'ws') return;
-    fetchRooms();
-    const timer = window.setInterval(fetchRooms, 4000);
-    return () => window.clearInterval(timer);
-  }, [transport]);
 
   const handleSwitchTransport = (next: MpTransportMode) => {
     setTransport(next);
     setError(null);
     if (next === 'p2p-host' && (roomCode === MP_DEFAULT_ROOM || roomCode.trim().length < 2)) {
       setRoomCode(generateRoomCode());
-    } else if (next === 'ws' && roomCode.trim().length < 2) {
-      setRoomCode(MP_DEFAULT_ROOM);
     }
   };
 
@@ -75,12 +51,12 @@ export function MultiplayerLobbyModal({ initialName, onJoin, onCancel }: Multipl
       return;
     }
     const cleanRoom = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
-    if (transport !== 'ws' && cleanRoom.length < 2) {
+    if (cleanRoom.length < 2) {
       setError('Digite um código de sala com pelo menos 2 letras/números.');
       return;
     }
     setError(null);
-    onJoin(clean, cleanRoom || MP_DEFAULT_ROOM, transport);
+    onJoin(clean, cleanRoom, transport);
   };
 
   return (
@@ -97,7 +73,7 @@ export function MultiplayerLobbyModal({ initialName, onJoin, onCancel }: Multipl
                 MODO MULTIPLAYER
               </h2>
               <p className="text-xs text-slate-400">
-                Crie uma sala P2P grátis no seu aparelho ou entre com código.
+                Crie uma sala no seu aparelho ou entre com o código.
               </p>
             </div>
           </div>
@@ -112,43 +88,33 @@ export function MultiplayerLobbyModal({ initialName, onJoin, onCancel }: Multipl
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          {/* Transport Selector */}
-          <div className="grid grid-cols-3 gap-1.5">
+          {/* Room Action Selector */}
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => handleSwitchTransport('p2p-host')}
-              className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${
+              className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2.5 text-center transition-colors cursor-pointer ${
                 transport === 'p2p-host'
                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                   : 'border-slate-800 bg-[#0F1625] text-slate-400 hover:border-slate-600'
               }`}
             >
               <Radio className="h-3.5 w-3.5" />
-              <span className="text-[10px] font-bold">Criar P2P</span>
+              <span className="text-[11px] font-bold">Criar Sala</span>
+              <span className="text-[9px] opacity-80">Você é o Host</span>
             </button>
             <button
               type="button"
               onClick={() => handleSwitchTransport('p2p-guest')}
-              className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${
+              className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2.5 text-center transition-colors cursor-pointer ${
                 transport === 'p2p-guest'
                   ? 'border-sky-400 bg-sky-500/20 text-sky-200'
                   : 'border-slate-800 bg-[#0F1625] text-slate-400 hover:border-slate-600'
               }`}
             >
               <Link2 className="h-3.5 w-3.5" />
-              <span className="text-[10px] font-bold">Entrar P2P</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchTransport('ws')}
-              className={`flex flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${
-                transport === 'ws'
-                  ? 'border-amber-400 bg-amber-500/18 text-amber-200'
-                  : 'border-slate-800 bg-[#0F1625] text-slate-400 hover:border-slate-600'
-              }`}
-            >
-              <Server className="h-3.5 w-3.5" />
-              <span className="text-[10px] font-bold">Servidor</span>
+              <span className="text-[11px] font-bold">Entrar</span>
+              <span className="text-[9px] opacity-80">Usar código</span>
             </button>
           </div>
 
@@ -234,66 +200,10 @@ export function MultiplayerLobbyModal({ initialName, onJoin, onCancel }: Multipl
             type="submit"
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 py-3.5 font-display text-sm font-bold tracking-wider text-slate-950 transition-colors cursor-pointer"
           >
-            <span>
-              {transport === 'p2p-host'
-                ? 'CRIAR SALA P2P'
-                : transport === 'p2p-guest'
-                ? 'CONECTAR À SALA'
-                : 'ENTRAR NO SERVIDOR'}
-            </span>
+            <span>{transport === 'p2p-host' ? 'CRIAR SALA' : 'ENTRAR'}</span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
-
-        {/* Active Rooms (WebSocket server mode only) */}
-        {transport === 'ws' && (
-          <div className="mt-5 border-t border-slate-800 pt-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-bold tracking-wider text-slate-400">
-                SALAS ATIVAS AGORA
-              </span>
-              <button
-                type="button"
-                onClick={fetchRooms}
-                className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-white cursor-pointer"
-              >
-                <RefreshCw className={`h-3 w-3 ${loadingRooms ? 'animate-spin' : ''}`} />
-                Atualizar
-              </button>
-            </div>
-            {serverUnavailable ? (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2.5 text-[11px] leading-relaxed text-amber-200">
-                {isVercelHost() && !hasCustomMpServer()
-                  ? 'Sem servidor WebSocket nesta hospedagem. Use "Criar P2P" ou "Entrar P2P" acima para jogar online grátis!'
-                  : 'Servidor multiplayer indisponível neste endereço no momento. Você pode usar o modo P2P ou voltar ao Single Player.'}
-              </div>
-            ) : rooms.length === 0 ? (
-              <div className="rounded-lg border border-slate-800/80 bg-[#0F1625]/70 px-3 py-2.5 text-center text-xs text-slate-500">
-                Nenhuma sala ativa ainda — entre para criar a primeira!
-              </div>
-            ) : (
-              <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                {rooms.map((r) => (
-                  <button
-                    key={r.code}
-                    type="button"
-                    onClick={() => setRoomCode(r.code)}
-                    className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-xs transition-colors cursor-pointer ${
-                      roomCode === r.code
-                        ? 'border-emerald-500/60 bg-emerald-950/30 text-white'
-                        : 'border-slate-800 bg-[#0F1625] text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <span className="font-mono-num font-bold text-amber-300">{r.code}</span>
-                    <span className="font-mono-num text-[11px] text-slate-400">
-                      Onda {r.wave} · <strong className="text-emerald-400">{r.playerCount}/{r.maxPlayers}</strong>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );
