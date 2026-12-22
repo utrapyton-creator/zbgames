@@ -119,6 +119,19 @@ export class MultiplayerServerManager {
       p.msgCount += 1;
       if (p.msgCount > 90) return;
 
+      if (msg.type === 'leave') {
+        session.room.removePlayer(session.playerId);
+        if (session.room.players.size === 0) {
+          this.rooms.delete(session.room.code);
+        }
+        this.socketToSession.delete(ws);
+        return;
+      }
+
+      if (msg.type === 'ping') {
+        return;
+      }
+
       if (msg.type === 'input') {
         session.room.handleInput(p, msg.moveX, msg.moveY, msg.angle, msg.firing, msg.justPressedFire);
       } else if (msg.type === 'action') {

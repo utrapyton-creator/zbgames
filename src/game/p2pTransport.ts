@@ -61,6 +61,10 @@ export class P2PHostTransport {
   private roomLive = false;
   private hostPlayerId: string | null = null;
   private connToPlayerId = new Map<DataConnection, string>();
+  private connLastSeen = new Map<DataConnection, number>();
+  private connIceTimers = new Map<DataConnection, number>();
+  private lastPruneAt = Date.now();
+  private lastWakeAt = Date.now();
   private handlers: P2PClientHandlers;
   private roomCode: string;
   private hostName: string;
@@ -93,9 +97,45 @@ export class P2PHostTransport {
 
   private handleVisibilityChange = (): void => {
     if (!document.hidden) {
-      this.lastTick = Date.now();
+      const now = Date.now();
+      this.lastTick = now;
+      this.lastWakeAt = now;
+      // Refresh grace timestamps so guests aren't kicked right as the host phone wakes up.
+      for (const conn of this.connLastSeen.keys()) {
+        this.connLastSeen.set(conn, now);
+      }
     }
   };
+
+  private removeGuestConnection(conn: DataConnection): void {
+    const iceTimer = this.connIceTimers.get(conn);
+    if (iceTimer !== undefined) {
+      window.clearTimeout(iceTimer);
+      this.connIceTimers.delete(conn);
+    }
+    this.connLastSeen.delete(conn);
+    const pid = this.connToPlayerId.get(conn);
+    if (pid) {
+      this.connToPlayerId.delete(conn);
+      this.room.removePlayer(pid);
+    }
+    try {
+      conn.close();
+    } catch {
+      // Ignore
+    }
+  }
+
+  private pruneStaleGuests(now: number): void {
+    // Allow brief grace window right after the host device wakes from sleep.
+    if (now - this.lastWakeAt < 3500) return;
+    const staleTimeoutMs = 5500;
+    for (const [conn, lastSeen] of [...this.connLastSeen.entries()]) {
+      if (!conn.open || now - lastSeen > staleTimeoutMs) {
+        this.removeGuestConnection(conn);
+      }
+    }
+  }
 
   private startLocalRoom(): void {
     if (this.closed || this.roomLive) return;
@@ -120,11 +160,16 @@ export class P2PHostTransport {
     }
 
     this.lastTick = Date.now();
+    this.lastPruneAt = this.lastTick;
     this.intervalId = window.setInterval(() => {
       if (this.closed) return;
       const now = Date.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTick) / 1000));
       this.lastTick = now;
+      if (now - this.lastPruneAt >= 1000) {
+        this.lastPruneAt = now;
+        this.pruneStaleGuests(now);
+      }
       this.room.tick(dt);
     }, 33);
 
@@ -196,7 +241,6 @@ export class P2PHostTransport {
           this.openTimeoutId = null;
         }
         if (this.closed) return;
-        // Pre-open errors mean the room code could NOT be reserved (e.g. unavailable-id).
         if (!signaledReady) {
           const msg = getPeerErrorMessage(err, true);
           this.close();
@@ -219,7 +263,64 @@ export class P2PHostTransport {
     }
   }
 
+  private monitoredConns = new WeakSet<DataConnection>();
+
+  private monitorPeerConnection(conn: DataConnection): void {
+    if (this.monitoredConns.has(conn)) return;
+    const pc = conn.peerConnection;
+    if (!pc) return;
+    this.monitoredConns.add(conn);
+
+    const handleState = () => {
+      if (this.closed) return;
+      const connState = pc.connectionState;
+      const iceState = pc.iceConnectionState;
+
+      if (connState === 'failed' || connState === 'closed' || iceState === 'failed' || iceState === 'closed') {
+        this.removeGuestConnection(conn);
+        return;
+      }
+
+      if (connState === 'disconnected' || iceState === 'disconnected') {
+        if (!this.connIceTimers.has(conn)) {
+          const timer = window.setTimeout(() => {
+            this.connIceTimers.delete(conn);
+            if (
+              !this.closed &&
+              (pc.connectionState === 'disconnected' ||
+                pc.connectionState === 'failed' ||
+                pc.connectionState === 'closed' ||
+                pc.iceConnectionState === 'disconnected' ||
+                pc.iceConnectionState === 'failed' ||
+                pc.iceConnectionState === 'closed')
+            ) {
+              this.removeGuestConnection(conn);
+            }
+          }, 2500);
+          this.connIceTimers.set(conn, timer);
+        }
+        return;
+      }
+
+      // Recovered connection clears pending disconnect timer.
+      if (connState === 'connected' || iceState === 'connected' || iceState === 'completed') {
+        const existingTimer = this.connIceTimers.get(conn);
+        if (existingTimer !== undefined) {
+          window.clearTimeout(existingTimer);
+          this.connIceTimers.delete(conn);
+        }
+        this.connLastSeen.set(conn, Date.now());
+      }
+    };
+
+    pc.addEventListener('connectionstatechange', handleState);
+    pc.addEventListener('iceconnectionstatechange', handleState);
+  }
+
   private attachGuestConnection(conn: DataConnection): void {
+    this.connLastSeen.set(conn, Date.now());
+    this.monitorPeerConnection(conn);
+
     const guestSocket: MpSocketLike = {
       isOpen: () => !this.closed && conn.open,
       send: (data: string) => {
@@ -227,7 +328,7 @@ export class P2PHostTransport {
           try {
             conn.send(data);
           } catch {
-            // Ignore closed channel
+            this.removeGuestConnection(conn);
           }
         }
       },
@@ -235,6 +336,8 @@ export class P2PHostTransport {
 
     conn.on('data', (raw) => {
       if (this.closed) return;
+      this.connLastSeen.set(conn, Date.now());
+
       let str: string;
       if (typeof raw === 'string') {
         str = raw;
@@ -258,6 +361,15 @@ export class P2PHostTransport {
       }
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
 
+      if (msg.type === 'leave') {
+        this.removeGuestConnection(conn);
+        return;
+      }
+
+      if (msg.type === 'ping') {
+        return;
+      }
+
       const existingId = this.connToPlayerId.get(conn);
 
       if (msg.type === 'join') {
@@ -276,6 +388,8 @@ export class P2PHostTransport {
           return;
         }
         this.connToPlayerId.set(conn, player.id);
+        this.connLastSeen.set(conn, Date.now());
+        this.monitorPeerConnection(conn);
         return;
       }
 
@@ -298,21 +412,13 @@ export class P2PHostTransport {
       }
     });
 
-    const cleanupGuest = () => {
-      const pid = this.connToPlayerId.get(conn);
-      if (pid) {
-        this.room.removePlayer(pid);
-        this.connToPlayerId.delete(conn);
-      }
-    };
-
-    conn.on('close', cleanupGuest);
-    conn.on('error', cleanupGuest);
+    conn.on('close', () => this.removeGuestConnection(conn));
+    conn.on('error', () => this.removeGuestConnection(conn));
   }
 
   public send(msg: MpClientMessage): void {
     if (this.closed || !this.roomLive || !this.hostPlayerId) return;
-    if (msg.type === 'join') return;
+    if (msg.type === 'join' || msg.type === 'ping' || msg.type === 'leave') return;
     const p = this.room.players.get(this.hostPlayerId);
     if (!p) return;
 
@@ -345,6 +451,12 @@ export class P2PHostTransport {
       this.broadcastRoomClosed();
     }
 
+    for (const timer of this.connIceTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.connIceTimers.clear();
+    this.connLastSeen.clear();
+
     for (const conn of this.connToPlayerId.keys()) {
       try {
         conn.close();
@@ -371,6 +483,7 @@ export class P2PGuestTransport {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private timeoutId: number | null = null;
+  private heartbeatId: number | null = null;
   private closed = false;
   private openedOnce = false;
   private fatalReported = false;
@@ -380,6 +493,20 @@ export class P2PGuestTransport {
   constructor(roomCode: string, handlers: P2PClientHandlers) {
     this.roomCode = sanitizeRoomCode(roomCode);
     this.handlers = handlers;
+  }
+
+  private handlePageHide = (): void => {
+    this.sendLeave();
+  };
+
+  private sendLeave(): void {
+    if (this.conn && this.conn.open) {
+      try {
+        this.conn.send(JSON.stringify({ type: 'leave' } satisfies MpClientMessage));
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   private reportFatal(message: string): void {
@@ -422,6 +549,19 @@ export class P2PGuestTransport {
           }
           if (this.closed) return;
           this.openedOnce = true;
+
+          // Keepalive heartbeat so host distinguishes active players (even in Shop) from dropped tabs.
+          this.heartbeatId = window.setInterval(() => {
+            if (!this.closed && this.conn && this.conn.open) {
+              try {
+                this.conn.send(JSON.stringify({ type: 'ping' } satisfies MpClientMessage));
+              } catch {
+                // Ignore
+              }
+            }
+          }, 1500);
+          window.addEventListener('pagehide', this.handlePageHide);
+
           this.handlers.onOpen();
         });
 
@@ -474,7 +614,13 @@ export class P2PGuestTransport {
 
   public close(): void {
     if (this.closed) return;
+    this.sendLeave();
     this.closed = true;
+    window.removeEventListener('pagehide', this.handlePageHide);
+    if (this.heartbeatId !== null) {
+      window.clearInterval(this.heartbeatId);
+      this.heartbeatId = null;
+    }
     if (this.timeoutId !== null) {
       window.clearTimeout(this.timeoutId);
       this.timeoutId = null;

@@ -314,7 +314,9 @@ export type MpActionPayload =
 export type MpClientMessage =
   | { type: 'join'; name: string; roomCode: string; skinId?: PlayerSkinId; mapTheme?: MapTheme }
   | { type: 'input'; moveX: number; moveY: number; angle: number; firing: boolean; justPressedFire: boolean }
-  | { type: 'action'; action: MpActionPayload };
+  | { type: 'action'; action: MpActionPayload }
+  | { type: 'ping' }
+  | { type: 'leave' };
 
 export type MpServerMessage =
   | { type: 'welcome'; playerId: string; roomCode: string; color: string; name: string }

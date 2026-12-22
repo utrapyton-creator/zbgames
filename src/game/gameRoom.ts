@@ -1056,19 +1056,8 @@ export class GameRoom {
     this.updateLoot(dt);
     this.updateFx(dt);
 
-    // Check total wipe
-    const allDown = [...this.players.values()].every((p) => p.downed);
-    if (allDown && !this.gameOver) {
-      this.gameOver = true;
-      for (const p of this.players.values()) {
-        p.stats.totalScore = p.score;
-        p.stats.wavesSurvived = this.wave;
-        sendJson(p.socket, { type: 'sfx', sound: 'gameOver' });
-        this.sendSnapshot(p);
-      }
-      return;
-    }
-
+    // Total wipe never ends or resets the room: downed players stay on the same wave/level
+    // and automatically revive when their respawnTimer reaches 0.
     this.snapshotAccum += dt;
     if (this.snapshotAccum >= 0.05) {
       this.snapshotAccum = 0;
@@ -1205,8 +1194,9 @@ export class GameRoom {
   }
 
   private revivePlayer(p: ServerPlayer, helper: ServerPlayer | null): void {
-    const pos = this.findFreeSpawnPos();
-    if (!helper) {
+    const anyOtherAlive = [...this.players.values()].some((other) => other.id !== p.id && !other.downed);
+    if (!helper && anyOtherAlive) {
+      const pos = this.findFreeSpawnPos();
       p.x = pos.x;
       p.y = pos.y;
     }
@@ -1214,7 +1204,7 @@ export class GameRoom {
     p.respawnTimer = 0;
     p.reviveProgress = 0;
     p.hp = p.maxHp;
-    p.invulnTime = 2.0;
+    p.invulnTime = 2.5;
     this.broadcastToast(
       helper ? `${helper.name} reviveu ${p.name}!` : `${p.name} voltou à luta!`,
       '#4ADE80'
