@@ -1,0 +1,6 @@
+{
+  "name": "Sobrevivência Zumbi 2.5D",
+  "description": "Jogo de ação e sobrevivência por ondas em perspectiva 2.5D top-down com setores modulares infinitos, loja tática, 8 níveis de ameaça zumbi e suporte para PC e celular.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
