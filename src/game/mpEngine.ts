@@ -290,6 +290,10 @@ export class MultiplayerEngine {
         },
         onError: (message) => {
           if (this.intentionalClose || this.failedReported) return;
+          if (this.latestSnap && !this.gameOverTriggered) {
+            const stats = this.latestSnap.self.stats;
+            saveHighScores(stats.totalScore, stats.wavesSurvived, stats.survivalSeconds);
+          }
           this.failedReported = true;
           this.connected = false;
           this.emitSession();
@@ -297,6 +301,10 @@ export class MultiplayerEngine {
         },
         onClose: (reason) => {
           if (this.intentionalClose || this.failedReported) return;
+          if (this.latestSnap && !this.gameOverTriggered) {
+            const stats = this.latestSnap.self.stats;
+            saveHighScores(stats.totalScore, stats.wavesSurvived, stats.survivalSeconds);
+          }
           this.failedReported = true;
           this.connected = false;
           this.emitSession();
@@ -454,9 +462,22 @@ export class MultiplayerEngine {
       case 'sfx':
         this.playSfx(msg.sound, msg.weaponId);
         break;
-      case 'error':
+      case 'error': {
+        if (this.latestSnap && !this.gameOverTriggered) {
+          const stats = this.latestSnap.self.stats;
+          saveHighScores(stats.totalScore, stats.wavesSurvived, stats.survivalSeconds);
+        }
+        this.failedReported = true;
+        this.connected = false;
+        this.input.resetMovement();
+        this.p2pHost?.close();
+        this.p2pHost = null;
+        this.p2pGuest?.close();
+        this.p2pGuest = null;
+        this.emitSession();
         this.callbacks.onError(msg.message);
         break;
+      }
     }
   }
 

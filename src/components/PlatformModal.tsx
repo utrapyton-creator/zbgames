@@ -48,7 +48,7 @@ interface PlatformModalProps {
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = 'Z';
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     out += chars[Math.floor(Math.random() * chars.length)];
   }
   return out;
@@ -337,7 +337,7 @@ export function PlatformModal({
             {transport === 'p2p-host' && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-2">
                 <p className="text-[11px] text-emerald-200/90 leading-snug">
-                  Seu aparelho vira o <strong className="text-white">Host da sala</strong> (funciona grátis, sem servidor).
+                  Seu aparelho vira o <strong className="text-white">Host</strong>. Se você sair, a sala fecha para todos.
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button

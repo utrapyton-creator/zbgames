@@ -12,7 +12,7 @@ interface MultiplayerLobbyModalProps {
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = 'Z';
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     out += chars[Math.floor(Math.random() * chars.length)];
   }
   return out;
@@ -202,7 +202,7 @@ export function MultiplayerLobbyModal({ initialName, onJoin, onCancel }: Multipl
 
           {transport === 'p2p-host' && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-2">
-              <span className="text-[11px] text-emerald-200/90">Convide amigos:</span>
+              <span className="text-[11px] text-emerald-200/90">Se você sair, a sala fecha. Convide:</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"

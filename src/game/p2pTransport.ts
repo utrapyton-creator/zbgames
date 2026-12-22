@@ -21,10 +21,10 @@ export function getRoomPeerId(roomCode: string): string {
 function getPeerErrorMessage(err: unknown, isHost: boolean): string {
   const type = (err as { type?: string } | null)?.type ?? '';
   if (type === 'unavailable-id' && isHost) {
-    return 'Esse código de sala já está em uso. Clique em "Nova" para gerar outro código.';
+    return 'Esse código de sala já está em uso por outra partida. Gere um novo código para abrir sua sala.';
   }
   if (type === 'peer-unavailable' && !isHost) {
-    return 'Sala P2P não encontrada. Confira o código ou peça para o Host criar a sala primeiro.';
+    return 'Sala P2P não encontrada. Confira o código ou peça para o Host abrir a sala primeiro.';
   }
   if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') {
     return 'Não foi possível conectar ao serviço de sinalização P2P agora. Tente novamente em instantes.';
@@ -47,13 +47,18 @@ export interface P2PClientHandlers {
 /**
  * Runs the authoritative GameRoom simulation inside the host player's browser
  * and accepts incoming WebRTC DataConnections from guests via PeerJS signaling.
+ *
+ * The local simulation and host player only start AFTER PeerJS confirms the
+ * room code is uniquely reserved, preventing phantom/colliding rooms.
  */
 export class P2PHostTransport {
   private room: GameRoom;
   private peer: Peer | null = null;
   private intervalId: number | null = null;
+  private openTimeoutId: number | null = null;
   private lastTick = Date.now();
   private closed = false;
+  private roomLive = false;
   private hostPlayerId: string | null = null;
   private connToPlayerId = new Map<DataConnection, string>();
   private handlers: P2PClientHandlers;
@@ -75,10 +80,27 @@ export class P2PHostTransport {
     this.room = new GameRoom(this.roomCode, mapTheme);
   }
 
-  public start(): void {
-    if (this.closed) return;
+  private handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+    if (!this.roomLive || this.closed) return;
+    e.preventDefault();
+    e.returnValue = 'Se você sair agora, a sala P2P será encerrada para todos os jogadores.';
+  };
 
-    // Host joins their own room instantly via an in-memory loopback socket.
+  private handlePageHide = (): void => {
+    if (!this.roomLive || this.closed) return;
+    this.broadcastRoomClosed();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (!document.hidden) {
+      this.lastTick = Date.now();
+    }
+  };
+
+  private startLocalRoom(): void {
+    if (this.closed || this.roomLive) return;
+    this.roomLive = true;
+
     const hostSocket: MpSocketLike = {
       isOpen: () => !this.closed,
       send: (data: string) => {
@@ -97,7 +119,6 @@ export class P2PHostTransport {
       this.hostPlayerId = hostPlayer.id;
     }
 
-    // Start 30Hz authoritative simulation tick locally on the host.
     this.lastTick = Date.now();
     this.intervalId = window.setInterval(() => {
       if (this.closed) return;
@@ -107,7 +128,30 @@ export class P2PHostTransport {
       this.room.tick(dt);
     }, 33);
 
-    // Open PeerJS signaling endpoint so friends can connect with the room code.
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    window.addEventListener('pagehide', this.handlePageHide);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  private broadcastRoomClosed(): void {
+    const payload = JSON.stringify({
+      type: 'error',
+      message: 'O Host encerrou a sala.',
+    } satisfies MpServerMessage);
+    for (const conn of this.connToPlayerId.keys()) {
+      if (conn.open) {
+        try {
+          conn.send(payload);
+        } catch {
+          // Ignore closed channel
+        }
+      }
+    }
+  }
+
+  public start(): void {
+    if (this.closed) return;
+
     let signaledReady = false;
     try {
       const peer = new Peer(getRoomPeerId(this.roomCode), {
@@ -116,35 +160,52 @@ export class P2PHostTransport {
       });
       this.peer = peer;
 
-      const openTimeout = window.setTimeout(() => {
+      this.openTimeoutId = window.setTimeout(() => {
         if (!signaledReady && !this.closed) {
+          this.close();
           this.handlers.onError('Tempo esgotado ao abrir a sala P2P. Verifique sua internet e tente novamente.');
         }
       }, 10000);
 
       peer.on('open', () => {
-        window.clearTimeout(openTimeout);
+        if (this.openTimeoutId !== null) {
+          window.clearTimeout(this.openTimeoutId);
+          this.openTimeoutId = null;
+        }
         if (this.closed) return;
         signaledReady = true;
+        this.startLocalRoom();
         this.handlers.onOpen();
       });
 
       peer.on('connection', (conn) => {
+        if (!this.roomLive || this.closed) {
+          try {
+            conn.close();
+          } catch {
+            // Ignore
+          }
+          return;
+        }
         this.attachGuestConnection(conn);
       });
 
       peer.on('error', (err) => {
-        window.clearTimeout(openTimeout);
+        if (this.openTimeoutId !== null) {
+          window.clearTimeout(this.openTimeoutId);
+          this.openTimeoutId = null;
+        }
         if (this.closed) return;
-        // Only treat pre-open errors as fatal for the room itself; individual guest errors stay isolated.
+        // Pre-open errors mean the room code could NOT be reserved (e.g. unavailable-id).
         if (!signaledReady) {
-          this.handlers.onError(getPeerErrorMessage(err, true));
+          const msg = getPeerErrorMessage(err, true);
+          this.close();
+          this.handlers.onError(msg);
         }
       });
 
       peer.on('disconnected', () => {
         if (this.closed) return;
-        // Try to reconnect signaling so new guests can still find the room while existing peers play.
         try {
           peer.reconnect();
         } catch {
@@ -152,7 +213,9 @@ export class P2PHostTransport {
         }
       });
     } catch (err) {
-      this.handlers.onError(getPeerErrorMessage(err, true));
+      const msg = getPeerErrorMessage(err, true);
+      this.close();
+      this.handlers.onError(msg);
     }
   }
 
@@ -248,7 +311,7 @@ export class P2PHostTransport {
   }
 
   public send(msg: MpClientMessage): void {
-    if (this.closed || !this.hostPlayerId) return;
+    if (this.closed || !this.roomLive || !this.hostPlayerId) return;
     if (msg.type === 'join') return;
     const p = this.room.players.get(this.hostPlayerId);
     if (!p) return;
@@ -262,11 +325,26 @@ export class P2PHostTransport {
 
   public close(): void {
     if (this.closed) return;
+    const wasLive = this.roomLive;
     this.closed = true;
+    this.roomLive = false;
+
+    if (this.openTimeoutId !== null) {
+      window.clearTimeout(this.openTimeoutId);
+      this.openTimeoutId = null;
+    }
     if (this.intervalId !== null) {
       window.clearInterval(this.intervalId);
       this.intervalId = null;
     }
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    window.removeEventListener('pagehide', this.handlePageHide);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+
+    if (wasLive) {
+      this.broadcastRoomClosed();
+    }
+
     for (const conn of this.connToPlayerId.keys()) {
       try {
         conn.close();
@@ -292,8 +370,10 @@ export class P2PHostTransport {
 export class P2PGuestTransport {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
+  private timeoutId: number | null = null;
   private closed = false;
   private openedOnce = false;
+  private fatalReported = false;
   private roomCode: string;
   private handlers: P2PClientHandlers;
 
@@ -302,13 +382,21 @@ export class P2PGuestTransport {
     this.handlers = handlers;
   }
 
+  private reportFatal(message: string): void {
+    if (this.closed || this.fatalReported) return;
+    this.fatalReported = true;
+    this.close();
+    this.handlers.onError(message);
+  }
+
   public start(): void {
     if (this.closed) return;
 
-    const timeout = window.setTimeout(() => {
+    this.timeoutId = window.setTimeout(() => {
       if (!this.openedOnce && !this.closed) {
-        this.handlers.onError('Tempo esgotado ao entrar na sala P2P. Verifique o código e se o Host ainda está na partida.');
-        this.close();
+        this.reportFatal(
+          'Tempo esgotado ao entrar na sala P2P. Verifique o código e se o Host ainda está na partida.'
+        );
       }
     }, 10000);
 
@@ -328,7 +416,10 @@ export class P2PGuestTransport {
         this.conn = conn;
 
         conn.on('open', () => {
-          window.clearTimeout(timeout);
+          if (this.timeoutId !== null) {
+            window.clearTimeout(this.timeoutId);
+            this.timeoutId = null;
+          }
           if (this.closed) return;
           this.openedOnce = true;
           this.handlers.onOpen();
@@ -345,28 +436,30 @@ export class P2PGuestTransport {
         });
 
         conn.on('close', () => {
-          window.clearTimeout(timeout);
-          if (this.closed) return;
+          if (this.timeoutId !== null) {
+            window.clearTimeout(this.timeoutId);
+            this.timeoutId = null;
+          }
+          if (this.closed || this.fatalReported) return;
+          this.fatalReported = true;
+          this.close();
           this.handlers.onClose(this.openedOnce ? 'O Host encerrou a sala.' : undefined);
         });
 
         conn.on('error', (err) => {
-          window.clearTimeout(timeout);
-          if (this.closed) return;
-          this.handlers.onError(getPeerErrorMessage(err, false));
+          if (this.closed || this.fatalReported) return;
+          this.reportFatal(getPeerErrorMessage(err, false));
         });
       });
 
       peer.on('error', (err) => {
-        window.clearTimeout(timeout);
-        if (this.closed) return;
+        if (this.closed || this.fatalReported) return;
         if (!this.openedOnce) {
-          this.handlers.onError(getPeerErrorMessage(err, false));
+          this.reportFatal(getPeerErrorMessage(err, false));
         }
       });
     } catch (err) {
-      window.clearTimeout(timeout);
-      this.handlers.onError(getPeerErrorMessage(err, false));
+      this.reportFatal(getPeerErrorMessage(err, false));
     }
   }
 
@@ -382,6 +475,10 @@ export class P2PGuestTransport {
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.timeoutId !== null) {
+      window.clearTimeout(this.timeoutId);
+      this.timeoutId = null;
+    }
     if (this.conn) {
       try {
         this.conn.close();

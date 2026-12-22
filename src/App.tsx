@@ -269,6 +269,24 @@ export default function App() {
     setMpRetryNonce((n) => n + 1);
   };
 
+  const handleRetryNewP2PRoom = () => {
+    if (!mpJoinConfig) return;
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'Z';
+    for (let i = 0; i < 5; i++) {
+      code += chars[Math.floor(Math.random() * chars.length)];
+    }
+    setMpConnectError(null);
+    setMpSession(null);
+    setPhase('playing');
+    setMpJoinConfig({
+      name: mpJoinConfig.name,
+      roomCode: code,
+      transport: 'p2p-host',
+    });
+    setMpRetryNonce((n) => n + 1);
+  };
+
   const handleTogglePlatform = () => {
     const next: PlatformMode = platformMode === 'pc' ? 'mobile' : 'pc';
     setPlatformMode(next);
@@ -335,72 +353,95 @@ export default function App() {
         />
       )}
 
-      {/* Connecting / Error overlay in Multiplayer */}
-      {gameMode === 'multiplayer' && !mpSession?.hasSnapshot && phase === 'playing' && !showMpLobby && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060E]/92 p-4 backdrop-blur-sm">
-          {mpConnectError ? (
-            <div className="animate-modal-reveal w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#0B101B]/98 p-6 text-center shadow-2xl">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-400">
-                <WifiOff className="h-6 w-6" />
-              </div>
-              <h2 className="font-display text-xl font-bold tracking-tight text-white">
-                Multiplayer indisponível
-              </h2>
-              <p className="mt-2 text-xs sm:text-sm leading-relaxed text-slate-300">
-                {mpConnectError}
-              </p>
-              <div className="mt-5 flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleStartSolo(platformMode)}
-                  className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 py-3 font-display text-sm font-bold tracking-wider text-white transition-colors cursor-pointer"
-                >
-                  JOGAR SINGLE PLAYER
-                </button>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={handleRetryMultiplayer}
-                    className="rounded-xl border border-emerald-500/45 bg-emerald-500/15 hover:bg-emerald-500/25 py-2.5 text-xs font-bold text-emerald-300 transition-colors cursor-pointer"
-                  >
-                    Tentar novamente
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLeaveMultiplayer}
-                    className="rounded-xl border border-slate-700 bg-slate-900 hover:border-slate-500 py-2.5 text-xs font-bold text-slate-300 transition-colors cursor-pointer"
-                  >
-                    Voltar ao Início
-                  </button>
+      {/* Connecting / Error overlay in Multiplayer (always visible on fatal error, even mid-game) */}
+      {gameMode === 'multiplayer' &&
+        (Boolean(mpConnectError) || (!mpSession?.hasSnapshot && phase === 'playing')) &&
+        phase !== 'platform_select' &&
+        !showMpLobby && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060E]/92 p-4 backdrop-blur-sm">
+            {mpConnectError ? (
+              <div className="animate-modal-reveal w-full max-w-md rounded-2xl border border-amber-500/40 bg-[#0B101B]/98 p-6 text-center shadow-2xl">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-400">
+                  <WifiOff className="h-6 w-6" />
+                </div>
+                <h2 className="font-display text-xl font-bold tracking-tight text-white">
+                  {mpConnectError.includes('já está em uso')
+                    ? 'Código da sala em uso'
+                    : mpConnectError.includes('Host encerrou') || mpConnectError.includes('conexão com o Host')
+                    ? 'Sala encerrada'
+                    : 'Multiplayer indisponível'}
+                </h2>
+                <p className="mt-2 text-xs sm:text-sm leading-relaxed text-slate-300">
+                  {mpConnectError}
+                </p>
+                {mpSession?.hasSnapshot &&
+                  (mpConnectError.includes('Host encerrou') || mpConnectError.includes('conexão com o Host')) && (
+                    <p className="mt-2 text-[11px] text-emerald-300/90">
+                      Seu recorde até este momento foi salvo automaticamente.
+                    </p>
+                  )}
+                <div className="mt-5 flex flex-col gap-2">
+                  {mpConnectError.includes('já está em uso') && mpJoinConfig?.transport === 'p2p-host' ? (
+                    <button
+                      type="button"
+                      onClick={handleRetryNewP2PRoom}
+                      className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 py-3 font-display text-sm font-bold tracking-wider text-slate-950 transition-colors cursor-pointer"
+                    >
+                      GERAR NOVO CÓDIGO E ABRIR SALA
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleStartSolo(platformMode)}
+                      className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 py-3 font-display text-sm font-bold tracking-wider text-white transition-colors cursor-pointer"
+                    >
+                      JOGAR SINGLE PLAYER
+                    </button>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRetryMultiplayer}
+                      className="rounded-xl border border-emerald-500/45 bg-emerald-500/15 hover:bg-emerald-500/25 py-2.5 text-xs font-bold text-emerald-300 transition-colors cursor-pointer"
+                    >
+                      Tentar novamente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLeaveMultiplayer}
+                      className="rounded-xl border border-slate-700 bg-slate-900 hover:border-slate-500 py-2.5 text-xs font-bold text-slate-300 transition-colors cursor-pointer"
+                    >
+                      Voltar ao Início
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : (
-            <div className="w-full max-w-sm rounded-2xl border border-emerald-500/30 bg-[#0B101B]/95 p-6 text-center shadow-2xl">
-              <Loader2 className="mx-auto mb-3 h-8 w-8 animate-spin text-emerald-400" />
-              <h2 className="font-display text-lg font-bold tracking-wide text-white">
-                {mpJoinConfig?.transport === 'p2p-host'
-                  ? `Abrindo sala P2P ${mpJoinConfig?.roomCode}...`
-                  : `Conectando à sala ${mpJoinConfig?.roomCode || 'GERAL'}...`}
-              </h2>
-              <p className="mt-1.5 text-xs text-slate-400">
-                {mpJoinConfig?.transport === 'p2p-guest'
-                  ? 'Conectando diretamente ao dispositivo do Host via WebRTC.'
-                  : mpJoinConfig?.transport === 'p2p-host'
-                  ? 'Preparando a sala direta no seu dispositivo.'
-                  : 'Aguardando resposta do servidor multiplayer em tempo real.'}
-              </p>
-              <button
-                type="button"
-                onClick={handleLeaveMultiplayer}
-                className="mt-4 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 px-4 py-2 text-xs font-semibold text-slate-300 transition-colors cursor-pointer"
-              >
-                Cancelar
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+            ) : (
+              <div className="w-full max-w-sm rounded-2xl border border-emerald-500/30 bg-[#0B101B]/95 p-6 text-center shadow-2xl">
+                <Loader2 className="mx-auto mb-3 h-8 w-8 animate-spin text-emerald-400" />
+                <h2 className="font-display text-lg font-bold tracking-wide text-white">
+                  {mpJoinConfig?.transport === 'p2p-host'
+                    ? `Abrindo sala P2P ${mpJoinConfig?.roomCode}...`
+                    : `Conectando à sala ${mpJoinConfig?.roomCode || 'GERAL'}...`}
+                </h2>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  {mpJoinConfig?.transport === 'p2p-guest'
+                    ? 'Conectando diretamente ao dispositivo do Host via WebRTC.'
+                    : mpJoinConfig?.transport === 'p2p-host'
+                    ? 'Verificando se o código da sala está disponível.'
+                    : 'Aguardando resposta do servidor multiplayer em tempo real.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleLeaveMultiplayer}
+                  className="mt-4 rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500 px-4 py-2 text-xs font-semibold text-slate-300 transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Downed / Respawning banner in Multiplayer */}
       {gameMode === 'multiplayer' && mpSession?.selfDowned && phase === 'playing' && (

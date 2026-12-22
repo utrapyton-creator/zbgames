@@ -383,6 +383,20 @@ export class GameRoom {
     return { x: anchor.x, y: anchor.y };
   }
 
+  private resolveUniqueName(rawName: string): string {
+    const base = rawName.trim() || 'Jogador';
+    const taken = new Set([...this.players.values()].map((p) => p.name.toLowerCase()));
+    if (!taken.has(base.toLowerCase())) return base;
+    for (let n = 2; n <= 99; n++) {
+      const suffix = ` (${n})`;
+      const candidate = `${base.slice(0, Math.max(1, 18 - suffix.length))}${suffix}`;
+      if (!taken.has(candidate.toLowerCase())) {
+        return candidate;
+      }
+    }
+    return `${base.slice(0, 14)} (${Math.floor(Math.random() * 900 + 100)})`;
+  }
+
   public addPlayer(socket: MpSocketLike, name: string, skinId?: unknown): ServerPlayer | null {
     if (this.players.size >= MP_MAX_PLAYERS) return null;
 
@@ -400,11 +414,12 @@ export class GameRoom {
     const sec = worldToSector(pos.x, pos.y);
     this.ensureSurroundingSectors(sec.sx, sec.sy);
     const validSkin: PlayerSkinId = isValidSkinId(skinId) ? skinId : 'soldado';
+    const uniqueName = this.resolveUniqueName(name);
 
     const player: ServerPlayer = {
       id,
       socket,
-      name,
+      name: uniqueName,
       color: MP_PLAYER_COLORS[colorIndex],
       colorIndex,
       skinId: validSkin,
