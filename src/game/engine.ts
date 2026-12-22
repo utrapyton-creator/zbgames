@@ -81,8 +81,9 @@ import {
 } from './constants';
 import { InputController } from './input';
 import { generateSector, getSectorKey, worldToSector } from './mapGenerator';
+import { addProgressionXp, loadProgression, type PlayerSkinId } from './progression';
 import { GameRenderer } from './renderer';
-import { saveHighScores } from './storage';
+import { loadMapTheme, saveHighScores, saveMapTheme } from './storage';
 import type {
   Airdrop,
   AmmoType,
@@ -96,6 +97,7 @@ import type {
   HudSnapshot,
   LootItem,
   LootKind,
+  MapTheme,
   MatchStats,
   Obstacle,
   Particle,
@@ -105,6 +107,7 @@ import type {
   ProximityMine,
   SectorData,
   SectorKind,
+  SectorProp,
   ToxicCloudFX,
   Turret,
   WeaponId,
@@ -143,6 +146,9 @@ export class GameEngine {
   private sectors = new Map<string, SectorData>();
   private cachedObstacles: Obstacle[] = [];
   private cachedBarrels: ExplosiveBarrel[] = [];
+  private cachedProps: SectorProp[] = [];
+  private localSkinId: PlayerSkinId = loadProgression().selectedSkin;
+  private mapTheme: MapTheme = loadMapTheme();
   private activeSectorX = 0;
   private activeSectorY = 0;
   private activeSectorKind: SectorKind = 'normal';
@@ -915,6 +921,7 @@ export class GameEngine {
     this.spawnTimer = 0.25;
     this.waveCooldown = 0;
     this.currentThreatLevel = 1;
+    this.localSkinId = loadProgression().selectedSkin;
     this.cameraX = 0;
     this.cameraY = 0;
     this.waveBanner = null;
@@ -953,7 +960,7 @@ export class GameEngine {
         const sy = centerSy + dy;
         const key = getSectorKey(sx, sy);
         if (!this.sectors.has(key)) {
-          const { sector, loot } = generateSector(sx, sy, this.createLootItem);
+          const { sector, loot } = generateSector(sx, sy, this.createLootItem, this.mapTheme);
           this.sectors.set(key, sector);
           this.loot.push(...loot);
           added = true;
@@ -972,6 +979,7 @@ export class GameEngine {
   private rebuildActiveWorldLists(): void {
     const obs: Obstacle[] = [];
     const barrels: ExplosiveBarrel[] = [];
+    const props: SectorProp[] = [];
     for (let dx = -2; dx <= 2; dx++) {
       for (let dy = -2; dy <= 2; dy++) {
         const key = getSectorKey(this.activeSectorX + dx, this.activeSectorY + dy);
@@ -979,11 +987,25 @@ export class GameEngine {
         if (s) {
           obs.push(...s.obstacles);
           barrels.push(...s.barrels);
+          if (s.props) props.push(...s.props);
         }
       }
     }
     this.cachedObstacles = obs;
     this.cachedBarrels = barrels;
+    this.cachedProps = props;
+  }
+
+  public refreshSkinFromStorage(): void {
+    this.localSkinId = loadProgression().selectedSkin;
+  }
+
+  public setMapTheme(theme: MapTheme): void {
+    if (this.mapTheme === theme) return;
+    this.mapTheme = theme;
+    saveMapTheme(theme);
+    this.resetWorldState();
+    this.emitHud(true);
   }
 
   private handleResize = (): void => {
@@ -1301,6 +1323,10 @@ export class GameEngine {
         this.spawnTimer = 0.4;
         this.waveBanner = { wave: this.wave, token: this.bannerToken++ };
         this.sound.playWaveStart();
+        // Guarantee a dramatic Wave Boss every 5th wave!
+        if (this.wave % 5 === 0) {
+          this.spawnWaveBoss();
+        }
         this.emitHud(true);
       }
       return;
@@ -1330,10 +1356,15 @@ export class GameEngine {
       this.player.score += 100;
       this.stats.totalScore = this.player.score;
       this.checkThreatLevelUp();
+      const xpRes = addProgressionXp(60 * this.wave);
       this.waveCooldown = 2.0;
       this.pickupToast = {
-        label: `ONDA ${this.wave} CONCLUÍDA! +$${reward}`,
-        color: '#4ADE80',
+        label: xpRes.newlyUnlockedSkin
+          ? `ONDA ${this.wave}! +$${reward} · SKIN ${xpRes.newlyUnlockedSkin.name.toUpperCase()}!`
+          : xpRes.leveledUp
+          ? `ONDA ${this.wave}! +$${reward} · NÍVEL ${xpRes.state.level}!`
+          : `ONDA ${this.wave} CONCLUÍDA! +$${reward}`,
+        color: xpRes.leveledUp ? '#FDE047' : '#4ADE80',
         token: this.toastToken++,
       };
       this.emitHud(true);
@@ -1368,16 +1399,56 @@ export class GameEngine {
     this.spawnZombieAt(this.player.x + Math.cos(angle) * 520, this.player.y + Math.sin(angle) * 520, level);
   }
 
-  private spawnZombieAt(x: number, y: number, level: number): void {
+  private spawnWaveBoss(): void {
+    const bossNames = ['TITÃ COLOSSAL', 'TIRANO ALFA', 'COLOSSO SOMBRIO', 'SENHOR DA HORDA'];
+    const bossName = bossNames[Math.floor((this.wave / 5 - 1) % bossNames.length)];
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 380 + Math.random() * 140;
+      const sx = this.player.x + Math.cos(angle) * dist;
+      const sy = this.player.y + Math.sin(angle) * dist;
+      const blocked = this.cachedObstacles.some((o) => circleIntersectsRect(sx, sy, 34, o));
+      if (!blocked) {
+        this.spawnZombieAt(sx, sy, 8, { forceBoss: true, bossName });
+        this.waveSpawned = Math.min(this.waveTotal, this.waveSpawned + 1);
+        this.pickupToast = {
+          label: `CHEFE: ${bossName} CHEGOU!`,
+          color: '#F87171',
+          token: this.toastToken++,
+        };
+        return;
+      }
+    }
+    const angle = Math.random() * Math.PI * 2;
+    this.spawnZombieAt(this.player.x + Math.cos(angle) * 440, this.player.y + Math.sin(angle) * 440, 8, {
+      forceBoss: true,
+      bossName,
+    });
+    this.waveSpawned = Math.min(this.waveTotal, this.waveSpawned + 1);
+    this.pickupToast = {
+      label: `CHEFE: ${bossName} CHEGOU!`,
+      color: '#F87171',
+      token: this.toastToken++,
+    };
+  }
+
+  private spawnZombieAt(
+    x: number,
+    y: number,
+    level: number,
+    opts?: { forceBoss?: boolean; bossName?: string }
+  ): void {
     const arch = ZOMBIE_ARCHETYPES[Math.min(ZOMBIE_ARCHETYPES.length - 1, Math.max(0, level - 1))];
+    const isBoss = Boolean(arch.isBoss || opts?.forceBoss);
     const waveScale = 1 + (this.wave - 1) * 0.08;
-    const hp = Math.round(arch.hp * waveScale);
+    const bossHpBoost = opts?.forceBoss ? 1.25 : 1;
+    const hp = Math.round(arch.hp * waveScale * bossHpBoost);
     this.zombies.push({
       id: this.nextEntityId++,
       x,
       y,
       angle: Math.atan2(this.player.y - y, this.player.x - x),
-      radius: arch.radius,
+      radius: isBoss ? Math.max(arch.radius, 28) : arch.radius,
       hp,
       maxHp: hp,
       speed: arch.speed * (1 + (this.wave - 1) * 0.025),
@@ -1391,11 +1462,17 @@ export class GameEngine {
       kbX: 0,
       kbY: 0,
       armorRatio: arch.armorRatio ?? 0,
-      scoreReward: arch.scoreReward,
-      moneyReward: arch.moneyReward,
+      scoreReward: isBoss ? Math.max(arch.scoreReward, 500) : arch.scoreReward,
+      moneyReward: isBoss ? Math.max(arch.moneyReward, 180) : arch.moneyReward,
       toxicOnDeath: Boolean(arch.toxicOnDeath),
       explosive: Boolean(arch.explosive),
-      isBoss: Boolean(arch.isBoss),
+      isBoss,
+      bossAbilityCooldown: isBoss ? 4.5 : undefined,
+      bossChargeTimer: isBoss ? 0 : undefined,
+      bossChargeDirX: 0,
+      bossChargeDirY: 0,
+      bossSummoned: false,
+      bossName: isBoss ? opts?.bossName ?? arch.name.toUpperCase() : undefined,
     });
   }
 
@@ -1879,6 +1956,28 @@ export class GameEngine {
       this.loot.push(this.createLootItem(z.x, z.y, kind, LOOT_META[kind].amount));
     }
 
+    const xpReward = z.isBoss ? 130 : z.level >= 5 ? 24 : 10;
+    const xpRes = addProgressionXp(xpReward);
+    if (xpRes.newlyUnlockedSkin) {
+      this.pickupToast = {
+        label: `NOVA SKIN: ${xpRes.newlyUnlockedSkin.name.toUpperCase()}! (Nv.${xpRes.state.level})`,
+        color: '#FDE047',
+        token: this.toastToken++,
+      };
+    } else if (xpRes.leveledUp) {
+      this.pickupToast = {
+        label: `SUBIU PARA NÍVEL ${xpRes.state.level}!`,
+        color: '#FDE047',
+        token: this.toastToken++,
+      };
+    } else if (z.isBoss) {
+      this.pickupToast = {
+        label: `CHEFE DERROTADO! +$${earnedMoney} +${xpReward} XP`,
+        color: '#FDE047',
+        token: this.toastToken++,
+      };
+    }
+
     this.checkThreatLevelUp();
     this.emitHud(true);
   }
@@ -2026,7 +2125,45 @@ export class GameEngine {
         z.angle = Math.atan2(dy, dx);
       }
 
-      if (z.stunTimer <= 0 && dist > z.radius + targetRadius - 4) {
+      if (z.isBoss && z.stunTimer <= 0) {
+        // One-time summon of 2 fast minions at 50% HP
+        if (!z.bossSummoned && z.hp <= z.maxHp * 0.5) {
+          z.bossSummoned = true;
+          for (let m = 0; m < 2; m++) {
+            const ang = Math.atan2(dy, dx) + (m === 0 ? -1.1 : 1.1);
+            this.spawnZombieAt(z.x + Math.cos(ang) * 44, z.y + Math.sin(ang) * 44, Math.min(3, Math.max(2, this.currentThreatLevel)));
+          }
+          this.pickupToast = {
+            label: `${z.bossName ?? 'CHEFE'} INVOCOU 2 REFORÇOS!`,
+            color: '#FB923C',
+            token: this.toastToken++,
+          };
+        }
+
+        // Periodic charge dash toward player
+        const chargeLeft = z.bossChargeTimer ?? 0;
+        if (chargeLeft > 0) {
+          z.bossChargeTimer = Math.max(0, chargeLeft - dt);
+          const spd = z.speed * 2.35 * (z.slowTimer > 0 ? 0.55 : 1);
+          z.x += (z.bossChargeDirX ?? 0) * spd * dt;
+          z.y += (z.bossChargeDirY ?? 0) * spd * dt;
+          z.walkPhase += dt * spd * 0.12;
+        } else {
+          z.bossAbilityCooldown = (z.bossAbilityCooldown ?? 4.5) - dt;
+          if (z.bossAbilityCooldown <= 0 && dist > 90 && dist < 380) {
+            z.bossAbilityCooldown = 5.5;
+            z.bossChargeTimer = 0.65;
+            const lenD = Math.max(0.1, dist);
+            z.bossChargeDirX = dx / lenD;
+            z.bossChargeDirY = dy / lenD;
+          } else if (dist > z.radius + targetRadius - 4) {
+            const speedMult = z.slowTimer > 0 ? 0.42 : 1;
+            z.x += (dx / Math.max(0.1, dist)) * z.speed * speedMult * dt;
+            z.y += (dy / Math.max(0.1, dist)) * z.speed * speedMult * dt;
+            z.walkPhase += dt * (z.speed * 0.095) * speedMult;
+          }
+        }
+      } else if (z.stunTimer <= 0 && dist > z.radius + targetRadius - 4) {
         const speedMult = z.slowTimer > 0 ? 0.42 : 1;
         z.x += (dx / Math.max(0.1, dist)) * z.speed * speedMult * dt;
         z.y += (dy / Math.max(0.1, dist)) * z.speed * speedMult * dt;
@@ -2159,6 +2296,7 @@ export class GameEngine {
           this.sound.playPickup(false);
         }
         this.stats.itemsCollected += 1;
+        addProgressionXp(5);
         this.emitHud(true);
       } else {
         if (item.sectorKey || item.age < 140) {
@@ -2220,8 +2358,10 @@ export class GameEngine {
 
     this.renderer.render(this.ctx, this.width, this.height, {
       player: this.player,
+      localSkinId: this.localSkinId,
       obstacles: this.cachedObstacles,
       barrels: this.cachedBarrels,
+      props: this.cachedProps,
       turrets: this.turrets,
       mines: this.mines,
       henchmen: this.henchmen,
@@ -2240,6 +2380,7 @@ export class GameEngine {
       cameraY: this.cameraY,
       time: this.elapsedTime,
       showLaser: this.phase === 'playing',
+      mapTheme: this.mapTheme,
     });
   }
 
@@ -2312,6 +2453,17 @@ export class GameEngine {
             timeLeft: Math.ceil(this.airdrop.life),
           }
         : null,
+      activeBoss: (() => {
+        const b = this.zombies.find((z) => z.isBoss);
+        if (!b) return null;
+        return {
+          name: b.bossName ?? 'CHEFE',
+          hp: Math.max(0, Math.ceil(b.hp)),
+          maxHp: b.maxHp,
+          level: b.level,
+          charging: Boolean(b.bossChargeTimer && b.bossChargeTimer > 0),
+        };
+      })(),
       activeWeapon: {
         id: activeDef.id,
         name: activeDef.name,

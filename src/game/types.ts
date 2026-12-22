@@ -1,4 +1,5 @@
 export type PlatformMode = 'pc' | 'mobile';
+export type MapTheme = 'city' | 'classic';
 export type AmmoType = '9mm' | '12G' | '7.62';
 export type WeaponId =
   | 'pistol'
@@ -12,7 +13,23 @@ export type WeaponId =
   | 'plasma';
 export type WeaponUpgradeStat = 'damage' | 'fireRate' | 'mag' | 'reload';
 export type GamePhase = 'platform_select' | 'playing' | 'paused_shop' | 'paused_help' | 'gameover';
-export type ObstacleStyle = 'crate_orange' | 'container_blue' | 'container_green' | 'block_slate';
+export type ObstacleStyle =
+  | 'crate_orange'
+  | 'container_blue'
+  | 'container_green'
+  | 'block_slate'
+  | 'house_cottage'
+  | 'house_cabin'
+  | 'house_brick'
+  | 'house_garage'
+  | 'house_colonial'
+  | 'house_modern'
+  | 'house_farmhouse'
+  | 'house_blue_siding'
+  | 'house_victorian'
+  | 'house_greenhouse'
+  | 'house_diner'
+  | 'house_stone_keep';
 export type SectorKind = 'normal' | 'armazem' | 'corredores' | 'horda';
 export type ShopCategory = 'armas' | 'defesa' | 'municao' | 'esquadrao' | 'melhorias';
 export type HenchmanUpgradeStat = 'damage' | 'fireRate' | 'hp' | 'range';
@@ -138,6 +155,12 @@ export interface Zombie {
   toxicOnDeath: boolean;
   explosive: boolean;
   isBoss: boolean;
+  bossAbilityCooldown?: number;
+  bossChargeTimer?: number;
+  bossChargeDirX?: number;
+  bossChargeDirY?: number;
+  bossSummoned?: boolean;
+  bossName?: string;
 }
 
 export interface ExplosiveBarrel {
@@ -214,6 +237,25 @@ export interface Obstacle {
   extrude: number;
   style: ObstacleStyle;
   sectorKey: string;
+  isHouseShell?: boolean;
+  isWall?: boolean;
+  enterable?: boolean;
+  doorWidth?: number;
+  houseGroupId?: string;
+}
+
+export type SectorPropKind = 'tree_oak' | 'tree_pine' | 'bush' | 'fence' | 'lamp' | 'puddle' | 'dirt_path';
+
+export interface SectorProp {
+  id: string;
+  kind: SectorPropKind;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  radius?: number;
+  angle?: number;
+  variant?: number;
 }
 
 export type LootKind = AmmoType | 'hp';
@@ -308,6 +350,7 @@ export interface SectorData {
   kind: SectorKind;
   obstacles: Obstacle[];
   barrels: ExplosiveBarrel[];
+  props: SectorProp[];
   lootSpawned: boolean;
 }
 
@@ -391,6 +434,7 @@ export interface HudSnapshot {
     members: { slotIndex: number; hp: number; maxHp: number }[];
   };
   activeAirdrop: { x: number; y: number; falling: boolean; timeLeft: number } | null;
+  activeBoss: { name: string; hp: number; maxHp: number; level: number; charging?: boolean } | null;
   activeWeapon: {
     id: WeaponId;
     name: string;

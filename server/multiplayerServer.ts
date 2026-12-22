@@ -92,6 +92,7 @@ import {
   type MpSnapshotPayload,
   type MpSoundEvent,
 } from '../src/game/mpTypes';
+import { isValidSkinId, type PlayerSkinId } from '../src/game/progression';
 import type {
   Airdrop,
   AmmoType,
@@ -102,6 +103,7 @@ import type {
   Henchman,
   LootItem,
   LootKind,
+  MapTheme,
   MatchStats,
   Obstacle,
   Projectile,
@@ -121,6 +123,7 @@ interface ServerPlayer {
   name: string;
   color: string;
   colorIndex: number;
+  skinId: PlayerSkinId;
   x: number;
   y: number;
   angle: number;
@@ -238,6 +241,7 @@ function sendJson(ws: WebSocket, msg: MpServerMessage): void {
 
 class GameRoom {
   public readonly code: string;
+  public readonly mapTheme: MapTheme;
   public players = new Map<string, ServerPlayer>();
   private sectors = new Map<string, SectorData>();
   private zombies: Zombie[] = [];
@@ -269,8 +273,9 @@ class GameRoom {
   private nextShotGroupId = 1;
   private nextPlayerCounter = 1;
 
-  constructor(code: string) {
+  constructor(code: string, mapTheme: MapTheme = 'city') {
     this.code = code;
+    this.mapTheme = mapTheme === 'classic' ? 'classic' : 'city';
     this.ensureSurroundingSectors(0, 0);
     this.seedStarterZombies();
   }
@@ -281,6 +286,7 @@ class GameRoom {
       playerCount: this.players.size,
       maxPlayers: MP_MAX_PLAYERS,
       wave: this.wave,
+      mapTheme: this.mapTheme,
     };
   }
 
@@ -308,7 +314,7 @@ class GameRoom {
         const sy = cy + dy;
         const key = getSectorKey(sx, sy);
         if (!this.sectors.has(key)) {
-          const gen = generateSector(sx, sy, this.createLootItem);
+          const gen = generateSector(sx, sy, this.createLootItem, this.mapTheme);
           this.sectors.set(key, gen.sector);
           for (const item of gen.loot) {
             this.loot.push(item);
@@ -374,7 +380,7 @@ class GameRoom {
     return { x: anchor.x, y: anchor.y };
   }
 
-  public addPlayer(socket: WebSocket, name: string): ServerPlayer | null {
+  public addPlayer(socket: WebSocket, name: string, skinId?: unknown): ServerPlayer | null {
     if (this.players.size >= MP_MAX_PLAYERS) return null;
 
     const usedColors = new Set([...this.players.values()].map((p) => p.colorIndex));
@@ -390,6 +396,7 @@ class GameRoom {
     const id = `p${this.nextPlayerCounter++}_${Math.random().toString(36).slice(2, 6)}`;
     const sec = worldToSector(pos.x, pos.y);
     this.ensureSurroundingSectors(sec.sx, sec.sy);
+    const validSkin: PlayerSkinId = isValidSkinId(skinId) ? skinId : 'soldado';
 
     const player: ServerPlayer = {
       id,
@@ -397,6 +404,7 @@ class GameRoom {
       name,
       color: MP_PLAYER_COLORS[colorIndex],
       colorIndex,
+      skinId: validSkin,
       x: pos.x,
       y: pos.y,
       angle: 0,
@@ -1288,6 +1296,16 @@ class GameRoom {
           sendJson(p.socket, { type: 'waveStart', wave: this.wave });
           sendJson(p.socket, { type: 'sfx', sound: 'waveStart' });
         }
+        // Guarantee a Wave Boss every 5th wave!
+        if (this.wave % 5 === 0 && alivePlayers.length > 0) {
+          const anchor = alivePlayers[0];
+          const ang = Math.random() * Math.PI * 2;
+          const bossNames = ['TITÃ COLOSSAL', 'TIRANO ALFA', 'COLOSSO SOMBRIO', 'SENHOR DA HORDA'];
+          const bossName = bossNames[Math.floor((this.wave / 5 - 1) % bossNames.length)];
+          this.spawnZombieAt(anchor.x + Math.cos(ang) * 420, anchor.y + Math.sin(ang) * 420, 8, bossName);
+          this.waveSpawned = Math.min(this.waveTotal, this.waveSpawned + 1);
+          this.broadcastToast(`CHEFE: ${bossName} CHEGOU!`, '#F87171');
+        }
       }
     }
   }
@@ -1300,16 +1318,17 @@ class GameRoom {
     return Math.max(1, 1 + Math.floor(Math.random() * maxLevel));
   }
 
-  private spawnZombieAt(x: number, y: number, level: number): void {
+  private spawnZombieAt(x: number, y: number, level: number, bossName?: string): void {
     const arch = ZOMBIE_ARCHETYPES[Math.min(ZOMBIE_ARCHETYPES.length - 1, Math.max(0, level - 1))];
+    const isBoss = Boolean(arch.isBoss || bossName);
     const scale = 1 + (this.wave - 1) * 0.07;
-    const hp = Math.round(arch.hp * scale);
+    const hp = Math.round(arch.hp * scale * (bossName ? 1.35 : 1));
     this.zombies.push({
       id: this.nextEntityId++,
       x,
       y,
       angle: 0,
-      radius: arch.radius,
+      radius: isBoss ? Math.max(arch.radius, 28) : arch.radius,
       hp,
       maxHp: hp,
       speed: arch.speed,
@@ -1323,11 +1342,12 @@ class GameRoom {
       kbX: 0,
       kbY: 0,
       armorRatio: arch.armorRatio ?? 0,
-      scoreReward: arch.scoreReward,
-      moneyReward: arch.moneyReward,
+      scoreReward: isBoss ? Math.max(arch.scoreReward, 500) : arch.scoreReward,
+      moneyReward: isBoss ? Math.max(arch.moneyReward, 180) : arch.moneyReward,
       toxicOnDeath: Boolean(arch.toxicOnDeath),
       explosive: Boolean(arch.explosive),
-      isBoss: Boolean(arch.isBoss),
+      isBoss,
+      bossName: isBoss ? bossName ?? arch.name.toUpperCase() : undefined,
     });
   }
 
@@ -1944,6 +1964,7 @@ class GameRoom {
         downed: p.downed,
         respawnTimer: Math.max(0, Math.ceil(p.respawnTimer)),
         reviveProgress: p.reviveProgress,
+        skinId: p.skinId,
       })),
       self: {
         money: viewer.money,
@@ -1994,6 +2015,8 @@ class GameRoom {
           armorRatio: z.armorRatio,
           explosive: z.explosive,
           isBoss: z.isBoss,
+          bossName: z.bossName,
+          bossCharging: Boolean(z.bossChargeTimer && z.bossChargeTimer > 0),
         })),
       barrels: this.barrels
         .filter((b) => Math.hypot(b.x - viewer.x, b.y - viewer.y) < 1100)
@@ -2088,6 +2111,7 @@ class GameRoom {
       })),
       airdrop: this.airdrop ? { ...this.airdrop } : null,
       sectorKinds,
+      mapTheme: this.mapTheme,
     };
 
     sendJson(viewer.socket, { type: 'snapshot', data: payload });
@@ -2167,10 +2191,11 @@ export class MultiplayerServerManager {
 
         let room = this.rooms.get(roomCode);
         if (!room) {
-          room = new GameRoom(roomCode);
+          const requestedTheme: MapTheme = msg.mapTheme === 'classic' ? 'classic' : 'city';
+          room = new GameRoom(roomCode, requestedTheme);
           this.rooms.set(roomCode, room);
         }
-        const player = room.addPlayer(ws, cleanName);
+        const player = room.addPlayer(ws, cleanName, msg.skinId);
         if (!player) {
           sendJson(ws, { type: 'error', message: 'Sala cheia (máx. 8 jogadores).' });
           return;

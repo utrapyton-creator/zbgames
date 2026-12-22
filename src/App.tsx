@@ -18,14 +18,16 @@ import { MultiplayerEngine } from './game/mpEngine';
 import type { AppGameMode, MpSessionInfo } from './game/mpTypes';
 import {
   loadHighScores,
+  loadMapTheme,
   loadMuted,
   loadPlatformPreference,
   loadPlayerName,
+  saveMapTheme,
   saveMuted,
   savePlatformPreference,
   savePlayerName,
 } from './game/storage';
-import type { GamePhase, HighScores, HudSnapshot, PlatformMode, WeaponId } from './game/types';
+import type { GamePhase, HighScores, HudSnapshot, MapTheme, PlatformMode, WeaponId } from './game/types';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -45,6 +47,7 @@ export default function App() {
   const [mpRetryNonce, setMpRetryNonce] = useState<number>(0);
 
   const [platformMode, setPlatformMode] = useState<PlatformMode>(initialPrefRef.current.mode);
+  const [mapTheme, setMapTheme] = useState<MapTheme>(() => loadMapTheme());
   const [phase, setPhase] = useState<GamePhase>('platform_select');
   const [muted, setMuted] = useState<boolean>(initialMutedRef.current);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
@@ -117,7 +120,8 @@ export default function App() {
           onError: (msg) => {
             setMpConnectError(msg);
           },
-        }
+        },
+        mapTheme
       );
       mpEngineRef.current = mpEngine;
       mpEngine.setPhase('playing');
@@ -181,6 +185,12 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [hud?.pickupToast?.token]);
 
+  const handleMapThemeChange = (next: MapTheme) => {
+    setMapTheme(next);
+    saveMapTheme(next);
+    soloEngineRef.current?.setMapTheme(next);
+  };
+
   const handleStartSolo = (mode: PlatformMode) => {
     setPlatformMode(mode);
     savePlatformPreference(mode, true);
@@ -189,6 +199,7 @@ export default function App() {
     setGameMode('solo');
     setMpJoinConfig(null);
     setMpSession(null);
+    soloEngineRef.current?.setMapTheme(mapTheme);
     soloEngineRef.current?.setPlatformMode(mode);
     setPhase('playing');
     soloEngineRef.current?.setPhase('playing');
@@ -462,6 +473,8 @@ export default function App() {
           initialMode={platformMode}
           initialGameMode={gameMode}
           initialName={savedName}
+          initialMapTheme={mapTheme}
+          onMapThemeChange={handleMapThemeChange}
           onStartSolo={handleStartSolo}
           onStartMultiplayer={handleStartMultiplayer}
         />

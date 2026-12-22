@@ -16,24 +16,29 @@ import type {
   Grenade,
   Henchman,
   LootItem,
+  MapTheme,
   Obstacle,
   Particle,
   PlayerState,
   Projectile,
   ProximityMine,
   SectorKind,
+  SectorProp,
   ToxicCloudFX,
   Turret,
   Zombie,
 } from './types';
 import type { MpRemotePlayer } from './mpTypes';
+import { getSkinById, type PlayerSkinId } from './progression';
 
 export interface RenderSceneState {
   player: PlayerState;
   localPlayerName?: string;
+  localSkinId?: PlayerSkinId;
   remotePlayers?: MpRemotePlayer[];
   obstacles: Obstacle[];
   barrels: ExplosiveBarrel[];
+  props?: SectorProp[];
   turrets: Turret[];
   mines: ProximityMine[];
   henchmen: Henchman[];
@@ -52,10 +57,1045 @@ export interface RenderSceneState {
   cameraY: number;
   time: number;
   showLaser: boolean;
+  mapTheme?: MapTheme;
 }
 
 export class GameRenderer {
+  private grassPattern: CanvasPattern | null = null;
+  private grassCanvas: HTMLCanvasElement | null = null;
+
+  private ensureGrassPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+    if (this.grassPattern) return this.grassPattern;
+    if (!this.grassCanvas) {
+      const size = 256;
+      const off = document.createElement('canvas');
+      off.width = size;
+      off.height = size;
+      const g = off.getContext('2d');
+      if (!g) return null;
+
+      // Deterministic PRNG so the grass tile is identical and seamless every session
+      let seed = 42197;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      // Base rich forest-meadow green (calibrated for high entity contrast under night spotlight)
+      g.fillStyle = '#1B3A23';
+      g.fillRect(0, 0, size, size);
+
+      // Soft organic turf & moss patches (wrapped toroidally for seamless tiling)
+      const patchColors = [
+        'rgba(20, 44, 26, 0.55)',
+        'rgba(34, 72, 40, 0.45)',
+        'rgba(43, 86, 46, 0.36)',
+        'rgba(24, 52, 30, 0.5)',
+        'rgba(52, 78, 42, 0.25)',
+      ];
+      for (let i = 0; i < 65; i++) {
+        const px = rand() * size;
+        const py = rand() * size;
+        const rx = 14 + rand() * 34;
+        const ry = 10 + rand() * 26;
+        const rot = rand() * Math.PI;
+        g.fillStyle = patchColors[Math.floor(rand() * patchColors.length)];
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            g.beginPath();
+            g.ellipse(px + ox * size, py + oy * size, rx, ry, rot, 0, Math.PI * 2);
+            g.fill();
+          }
+        }
+      }
+
+      // Fine mottled soil & turf speckles
+      for (let i = 0; i < 420; i++) {
+        const sx = rand() * size;
+        const sy = rand() * size;
+        const r = 0.8 + rand() * 1.9;
+        g.fillStyle =
+          rand() < 0.45
+            ? 'rgba(13, 30, 17, 0.45)'
+            : rand() < 0.85
+            ? 'rgba(54, 102, 54, 0.32)'
+            : 'rgba(84, 118, 58, 0.26)';
+        g.fillRect(sx, sy, r, r);
+      }
+
+      // Individual layered grass blades & tiny tufts (wrapped across tile boundaries)
+      const bladeColors = ['#26522E', '#2F6637', '#3B7A41', '#478B48', '#527841'];
+      const drawBlade = (bx: number, by: number, len: number, lean: number, width: number, color: string) => {
+        g.strokeStyle = color;
+        g.lineWidth = width;
+        g.lineCap = 'round';
+        g.beginPath();
+        g.moveTo(bx, by);
+        g.quadraticCurveTo(bx + lean * 0.45, by - len * 0.55, bx + lean, by - len);
+        g.stroke();
+      };
+
+      for (let i = 0; i < 240; i++) {
+        const tx = rand() * size;
+        const ty = rand() * size;
+        const blades = rand() < 0.45 ? 3 : 2;
+        const baseColor = bladeColors[Math.floor(rand() * bladeColors.length)];
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            const cx = tx + ox * size;
+            const cy = ty + oy * size;
+            if (cx < -16 || cx > size + 16 || cy < -16 || cy > size + 16) continue;
+            // Subtle root shadow under each tuft
+            g.fillStyle = 'rgba(10, 24, 14, 0.35)';
+            g.beginPath();
+            g.ellipse(cx, cy + 1, 3.2, 1.4, 0, 0, Math.PI * 2);
+            g.fill();
+            for (let b = 0; b < blades; b++) {
+              const offset = (b - (blades - 1) * 0.5) * 2.4;
+              const len = 5 + ((i * 13 + b * 7) % 6);
+              const lean = offset * 1.45 + (b === 1 ? 0.5 : -0.4);
+              drawBlade(cx + offset, cy, len, lean, b === 1 ? 1.4 : 1.15, baseColor);
+            }
+          }
+        }
+      }
+
+      // A few sparse dried leaves / tiny pale wildflower dots for organic depth
+      for (let i = 0; i < 14; i++) {
+        const fx = rand() * size;
+        const fy = rand() * size;
+        if (rand() < 0.6) {
+          g.fillStyle = 'rgba(114, 98, 52, 0.38)';
+          g.beginPath();
+          g.ellipse(fx, fy, 2.6, 1.2, rand() * Math.PI, 0, Math.PI * 2);
+          g.fill();
+        } else {
+          g.fillStyle = 'rgba(218, 224, 152, 0.35)';
+          g.beginPath();
+          g.arc(fx, fy, 1.3, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+
+      this.grassCanvas = off;
+    }
+
+    this.grassPattern = ctx.createPattern(this.grassCanvas, 'repeat');
+    return this.grassPattern;
+  }
+
+  private isHouseStyle(style: Obstacle['style']): boolean {
+    return style.startsWith('house_');
+  }
+
+  private isPlayerInsideHouse(player: PlayerState, obs: Obstacle): boolean {
+    if (!obs.enterable) return false;
+    return (
+      player.x > obs.x - 4 &&
+      player.x < obs.x + obs.w + 4 &&
+      player.y > obs.y - 4 &&
+      player.y < obs.y + obs.h + 10
+    );
+  }
+
+  private drawHouseInterior(ctx: CanvasRenderingContext2D, obs: Obstacle): void {
+    const { x, y, w, h, style } = obs;
+    const T = 10;
+    const doorW = obs.doorWidth ?? 58;
+    const sideW = Math.floor((w - doorW) / 2);
+
+    ctx.save();
+
+    // Base floor fill per architectural style
+    let floorBase = '#6B4D35';
+    let plankLine = 'rgba(0,0,0,0.22)';
+    if (style === 'house_garage') {
+      floorBase = '#4A5056';
+      plankLine = 'rgba(0,0,0,0.16)';
+    } else if (style === 'house_diner') {
+      floorBase = '#D6D3CD';
+      plankLine = '#1F2937';
+    } else if (style === 'house_modern') {
+      floorBase = '#3F4B57';
+      plankLine = 'rgba(255,255,255,0.06)';
+    } else if (style === 'house_stone_keep' || style === 'house_brick') {
+      floorBase = '#54504A';
+      plankLine = 'rgba(0,0,0,0.24)';
+    } else if (style === 'house_greenhouse') {
+      floorBase = '#38472F';
+      plankLine = 'rgba(0,0,0,0.22)';
+    }
+
+    ctx.fillStyle = floorBase;
+    ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
+
+    // Subtle interior floor pattern
+    if (style === 'house_diner') {
+      const tile = 16;
+      ctx.fillStyle = '#2B3038';
+      for (let ty = y + T; ty < y + h - T; ty += tile) {
+        for (let tx = x + T; tx < x + w - T; tx += tile) {
+          if ((Math.floor((tx - x) / tile) + Math.floor((ty - y) / tile)) % 2 === 0) {
+            ctx.fillRect(tx, ty, Math.min(tile, x + w - T - tx), Math.min(tile, y + h - T - ty));
+          }
+        }
+      }
+    } else if (style === 'house_garage') {
+      // Concrete expansion seams + subtle oil stain
+      ctx.strokeStyle = plankLine;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.5, y + T);
+      ctx.lineTo(x + w * 0.5, y + h - T);
+      ctx.moveTo(x + T, y + h * 0.5);
+      ctx.lineTo(x + w - T, y + h * 0.5);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(20, 22, 24, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(x + w * 0.42, y + h * 0.56, 22, 13, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (style === 'house_greenhouse') {
+      // Two neat soil planter strips on sides
+      ctx.fillStyle = '#3E2E21';
+      ctx.fillRect(x + 14, y + 16, 28, h - 32);
+      ctx.fillRect(x + w - 42, y + 16, 28, h - 32);
+      ctx.fillStyle = '#4E8C44';
+      for (let py = y + 24; py < y + h - 22; py += 16) {
+        ctx.beginPath();
+        ctx.arc(x + 28, py, 6, 0, Math.PI * 2);
+        ctx.arc(x + w - 28, py, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (style === 'house_stone_keep' || style === 'house_brick') {
+      ctx.strokeStyle = plankLine;
+      ctx.lineWidth = 1;
+      for (let sy = y + 14; sy < y + h - T; sy += 16) {
+        ctx.beginPath();
+        ctx.moveTo(x + T, sy);
+        ctx.lineTo(x + w - T, sy);
+        ctx.stroke();
+        const off = (Math.floor((sy - y) / 16) % 2) * 14;
+        for (let sx = x + T + off; sx < x + w - T; sx += 28) {
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx, Math.min(y + h - T, sy + 16));
+          ctx.stroke();
+        }
+      }
+    } else {
+      // Warm wooden floor planks
+      ctx.strokeStyle = plankLine;
+      ctx.lineWidth = 1;
+      for (let py = y + T; py < y + h - T; py += 10) {
+        ctx.beginPath();
+        ctx.moveTo(x + T, py);
+        ctx.lineTo(x + w - T, py);
+        ctx.stroke();
+      }
+    }
+
+    // Interior furniture & rugs (decorative, flat, easy to read)
+    if (style === 'house_garage') {
+      // Workbench along north wall
+      ctx.fillStyle = '#785A3A';
+      ctx.fillRect(x + 18, y + 12, w - 36, 15);
+      ctx.strokeStyle = '#3B2818';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 18, y + 12, w - 36, 15);
+      // Red toolbox
+      ctx.fillStyle = '#B91C1C';
+      ctx.fillRect(x + 24, y + 14, 18, 10);
+      // Tire stack near side
+      ctx.fillStyle = '#1E2428';
+      ctx.beginPath();
+      ctx.arc(x + w - 24, y + 48, 10, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (style === 'house_diner') {
+      // Counter along north wall
+      ctx.fillStyle = '#B91C1C';
+      ctx.fillRect(x + 18, y + 14, w - 36, 14);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(x + 18, y + 26, w - 36, 4);
+      // Booth seats
+      ctx.fillStyle = '#991B1B';
+      ctx.fillRect(x + 16, y + 44, 18, 22);
+      ctx.fillRect(x + w - 34, y + 44, 18, 22);
+    } else if (style !== 'house_greenhouse') {
+      // Cozy center rug
+      const rugColor =
+        style === 'house_cabin' || style === 'house_farmhouse'
+          ? 'rgba(136, 44, 34, 0.58)'
+          : style === 'house_modern'
+          ? 'rgba(56, 128, 148, 0.42)'
+          : 'rgba(120, 62, 52, 0.5)';
+      ctx.fillStyle = rugColor;
+      ctx.fillRect(x + w * 0.28, y + h * 0.36, w * 0.44, h * 0.36);
+      ctx.strokeStyle = 'rgba(245, 222, 179, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + w * 0.28 + 3, y + h * 0.36 + 3, w * 0.44 - 6, h * 0.36 - 6);
+
+      // Bed tucked in top-left corner
+      ctx.fillStyle = '#5C3A21';
+      ctx.fillRect(x + 14, y + 14, 32, 22);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(x + 16, y + 16, 8, 18);
+      ctx.fillStyle = '#3B6E8C';
+      ctx.fillRect(x + 24, y + 16, 20, 18);
+
+      // Wooden table in top-right corner
+      ctx.fillStyle = '#6B4423';
+      ctx.fillRect(x + w - 48, y + 14, 32, 20);
+      ctx.strokeStyle = '#3A2210';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + w - 48, y + 14, 32, 20);
+    }
+
+    // Soft interior ambient vignette
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(x + T + 3, y + T + 3, w - T * 2 - 6, h - T * 2 - 6);
+
+    // Subtle warm doormat threshold at open south doorway
+    const doorX = x + sideW;
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+    ctx.fillRect(doorX, y + h - T, doorW, T + 4);
+    ctx.fillStyle = '#7C5A3B';
+    ctx.fillRect(doorX + 10, y + h - 7, doorW - 20, 8);
+
+    ctx.restore();
+  }
+
+  private drawHouseCutawayWalls(ctx: CanvasRenderingContext2D, obs: Obstacle): void {
+    const { x, y, w, h } = obs;
+    const T = 10;
+    const doorW = obs.doorWidth ?? 58;
+    const sideW = Math.floor((w - doorW) / 2);
+    const rightW = w - doorW - sideW;
+
+    ctx.save();
+    // Dark slate cutaway wall tops for instant architectural clarity
+    ctx.fillStyle = '#1E2429';
+    ctx.fillRect(x, y, w, T); // North
+    ctx.fillRect(x, y + T, T, h - T * 2); // West
+    ctx.fillRect(x + w - T, y + T, T, h - T * 2); // East
+    ctx.fillRect(x, y + h - T, sideW, T); // South-Left
+    ctx.fillRect(x + sideW + doorW, y + h - T, rightW, T); // South-Right
+
+    // Bright top inner bevel highlight
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(x + 1, y + 1, w - 2, T - 2);
+    ctx.strokeRect(x + 1, y + T, T - 2, h - T * 2);
+    ctx.strokeRect(x + w - T + 1, y + T, T - 2, h - T * 2);
+    ctx.strokeRect(x + 1, y + h - T + 1, sideW - 2, T - 2);
+    ctx.strokeRect(x + sideW + doorW + 1, y + h - T + 1, rightW - 2, T - 2);
+
+    // Subtle glowing amber doorway frame markers
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.72)';
+    ctx.fillRect(x + sideW - 2, y + h - T, 2.5, T);
+    ctx.fillRect(x + sideW + doorW - 0.5, y + h - T, 2.5, T);
+
+    ctx.restore();
+  }
+
+  private drawHouse(ctx: CanvasRenderingContext2D, obs: Obstacle, player: PlayerState): void {
+    // When player walks inside an enterable house, hide the roof and show crisp cutaway walls!
+    if (obs.enterable && this.isPlayerInsideHouse(player, obs)) {
+      this.drawHouseCutawayWalls(ctx, obs);
+      return;
+    }
+
+    const { x, y, w, h, extrude, style } = obs;
+    const playerBehind =
+      player.x > x - 18 &&
+      player.x < x + w + 18 &&
+      player.y < y + 6 &&
+      player.y > y - extrude - 24;
+
+    ctx.save();
+    if (playerBehind) {
+      ctx.globalAlpha = 0.62;
+    }
+
+    const topY = y - extrude;
+    const frontY = y + h - extrude;
+    const ov = style === 'house_modern' || style === 'house_diner' || style === 'house_stone_keep' ? 2 : 5;
+    const isFlatRoof =
+      style === 'house_modern' || style === 'house_diner' || style === 'house_stone_keep';
+
+    // Color palette per house architecture
+    let wallMain = '#D4C5AE';
+    let wallShade = '#B5A38A';
+    let foundation = '#4B525A';
+    let roofLight = '#A84830';
+    let roofDark = '#6B2618';
+    let ridgeColor = '#4D1B10';
+    let doorColor = '#5B341D';
+    let trimColor = '#E7DFD1';
+
+    switch (style) {
+      case 'house_cabin':
+        wallMain = '#6E4528';
+        wallShade = '#53321B';
+        foundation = '#424745';
+        roofLight = '#425949';
+        roofDark = '#25342A';
+        ridgeColor = '#2A1D12';
+        doorColor = '#3E2212';
+        trimColor = '#8C6240';
+        break;
+      case 'house_brick':
+        wallMain = '#8C3B31';
+        wallShade = '#6F2C24';
+        foundation = '#393E46';
+        roofLight = '#434E5C';
+        roofDark = '#232A33';
+        ridgeColor = '#181E26';
+        doorColor = '#262C34';
+        trimColor = '#C4BEB5';
+        break;
+      case 'house_garage':
+        wallMain = '#828680';
+        wallShade = '#646862';
+        foundation = '#3B3F3D';
+        roofLight = '#5C707A';
+        roofDark = '#37444A';
+        ridgeColor = '#273136';
+        doorColor = '#3B4248';
+        trimColor = '#9DA39E';
+        break;
+      case 'house_colonial':
+        wallMain = '#D9B86C';
+        wallShade = '#BA994F';
+        foundation = '#57534E';
+        roofLight = '#7C3E26';
+        roofDark = '#522616';
+        ridgeColor = '#38190E';
+        doorColor = '#4E2A15';
+        trimColor = '#F5EFE2';
+        break;
+      case 'house_modern':
+        wallMain = '#CBD5E1';
+        wallShade = '#94A3B8';
+        foundation = '#334155';
+        roofLight = '#475569';
+        roofDark = '#334155';
+        ridgeColor = '#1E293B';
+        doorColor = '#0F172A';
+        trimColor = '#F1F5F9';
+        break;
+      case 'house_farmhouse':
+        wallMain = '#8B2620';
+        wallShade = '#6A1B16';
+        foundation = '#4B4845';
+        roofLight = '#52606D';
+        roofDark = '#36414C';
+        ridgeColor = '#252E36';
+        doorColor = '#6B1D18';
+        trimColor = '#EAE2D6';
+        break;
+      case 'house_blue_siding':
+        wallMain = '#5B7894';
+        wallShade = '#435C75';
+        foundation = '#454C54';
+        roofLight = '#3B4754';
+        roofDark = '#262F38';
+        ridgeColor = '#1B222A';
+        doorColor = '#7C3F23';
+        trimColor = '#E2E8F0';
+        break;
+      case 'house_victorian':
+        wallMain = '#B08998';
+        wallShade = '#8C6876';
+        foundation = '#3D3740';
+        roofLight = '#4D3B59';
+        roofDark = '#31243B';
+        ridgeColor = '#1F1726';
+        doorColor = '#3A232D';
+        trimColor = '#EDE4E8';
+        break;
+      case 'house_greenhouse':
+        wallMain = '#6A8F82';
+        wallShade = '#4B6B60';
+        foundation = '#4E544E';
+        roofLight = 'rgba(118, 198, 178, 0.72)';
+        roofDark = 'rgba(72, 146, 128, 0.78)';
+        ridgeColor = '#29403A';
+        doorColor = '#334E46';
+        trimColor = '#2A3D37';
+        break;
+      case 'house_diner':
+        wallMain = '#C9BDAE';
+        wallShade = '#A39685';
+        foundation = '#3E3A36';
+        roofLight = '#5A5E63';
+        roofDark = '#404448';
+        ridgeColor = '#292C30';
+        doorColor = '#4B5563';
+        trimColor = '#F3EFEA';
+        break;
+      case 'house_stone_keep':
+        wallMain = '#6E7370';
+        wallShade = '#515653';
+        foundation = '#383C3A';
+        roofLight = '#5B605D';
+        roofDark = '#424744';
+        ridgeColor = '#2E3230';
+        doorColor = '#34383B';
+        trimColor = '#8C918E';
+        break;
+    }
+
+    // ─── Helper for crisp windows ───
+    const drawWindow = (wx: number, wy: number, ww: number, wh: number, glow = true) => {
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(wx - 2, wy - 2, ww + 4, wh + 4);
+      ctx.fillStyle = glow ? '#D8A24A' : '#253445';
+      ctx.fillRect(wx, wy, ww, wh);
+      if (glow) {
+        ctx.fillStyle = 'rgba(255, 240, 180, 0.48)';
+        ctx.fillRect(wx + 2, wy + 2, ww * 0.45, wh * 0.42);
+      } else {
+        ctx.fillStyle = 'rgba(148, 197, 255, 0.22)';
+        ctx.fillRect(wx + 2, wy + 2, ww * 0.42, wh * 0.42);
+      }
+      ctx.strokeStyle = '#2B241C';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(wx + ww * 0.5, wy);
+      ctx.lineTo(wx + ww * 0.5, wy + wh);
+      ctx.moveTo(wx, wy + wh * 0.52);
+      ctx.lineTo(wx + ww, wy + wh * 0.52);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(wx - 3, wy + wh + 2, ww + 6, 2);
+    };
+
+    // ─── 1. Front Extruded Wall (drawn BEFORE roof so overhang never glitches) ───
+    ctx.fillStyle = wallMain;
+    ctx.fillRect(x, frontY, w, extrude);
+
+    // Side edge ambient shade
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillRect(x + w - 7, frontY, 7, extrude);
+
+    // Stone/concrete foundation base
+    const baseH = style === 'house_stone_keep' ? 9 : 7;
+    ctx.fillStyle = foundation;
+    ctx.fillRect(x, frontY + extrude - baseH, w, baseH);
+
+    // Wall-specific siding / masonry texture
+    if (style === 'house_cabin') {
+      ctx.strokeStyle = wallShade;
+      ctx.lineWidth = 1.4;
+      for (let ly = frontY + ov + 4; ly < frontY + extrude - baseH; ly += 6) {
+        ctx.beginPath();
+        ctx.moveTo(x, ly);
+        ctx.lineTo(x + w, ly);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#4A2B16';
+      ctx.fillRect(x, frontY, 5, extrude - baseH);
+      ctx.fillRect(x + w - 5, frontY, 5, extrude - baseH);
+    } else if (style === 'house_blue_siding') {
+      ctx.strokeStyle = wallShade;
+      ctx.lineWidth = 1.1;
+      for (let ly = frontY + ov + 3; ly < frontY + extrude - baseH; ly += 5) {
+        ctx.beginPath();
+        ctx.moveTo(x, ly);
+        ctx.lineTo(x + w, ly);
+        ctx.stroke();
+      }
+    } else if (style === 'house_farmhouse') {
+      ctx.strokeStyle = wallShade;
+      ctx.lineWidth = 1.3;
+      for (let lx = x + 8; lx < x + w - 4; lx += 8) {
+        ctx.beginPath();
+        ctx.moveTo(lx, frontY + ov);
+        ctx.lineTo(lx, frontY + extrude - baseH);
+        ctx.stroke();
+      }
+    } else if (style === 'house_brick') {
+      ctx.strokeStyle = 'rgba(220, 208, 195, 0.22)';
+      ctx.lineWidth = 1;
+      for (let by = frontY + ov + 4; by < frontY + extrude - baseH; by += 7) {
+        ctx.beginPath();
+        ctx.moveTo(x, by);
+        ctx.lineTo(x + w, by);
+        ctx.stroke();
+      }
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(x, frontY + extrude * 0.5, w, 3);
+    } else if (style === 'house_stone_keep') {
+      ctx.strokeStyle = 'rgba(28, 32, 30, 0.38)';
+      ctx.lineWidth = 1.2;
+      for (let sy = frontY + 8; sy < frontY + extrude - baseH; sy += 9) {
+        ctx.beginPath();
+        ctx.moveTo(x, sy);
+        ctx.lineTo(x + w, sy);
+        ctx.stroke();
+        const shift = (Math.floor(sy / 9) % 2) * 10;
+        for (let sx = x + 12 + shift; sx < x + w - 4; sx += 20) {
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 9);
+          ctx.lineTo(sx, sy);
+          ctx.stroke();
+        }
+      }
+    } else if (style === 'house_cottage') {
+      ctx.fillStyle = wallShade;
+      ctx.fillRect(x, frontY + extrude - baseH - 7, w, 7);
+    } else if (style === 'house_greenhouse') {
+      // Lush interior plants silhouette behind glass
+      ctx.fillStyle = '#1E4631';
+      ctx.fillRect(x + 4, frontY + ov, w - 8, extrude - baseH - ov);
+      ctx.fillStyle = '#2F6F47';
+      for (let px = x + 16; px < x + w - 18; px += 22) {
+        ctx.beginPath();
+        ctx.arc(px, frontY + extrude - baseH - 9, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Translucent glass panels
+      ctx.fillStyle = 'rgba(130, 210, 194, 0.32)';
+      ctx.fillRect(x + 3, frontY + ov, w - 6, extrude - baseH - ov);
+      ctx.strokeStyle = trimColor;
+      ctx.lineWidth = 2;
+      for (let gx = x + 22; gx < x + w - 8; gx += 22) {
+        ctx.beginPath();
+        ctx.moveTo(gx, frontY + ov);
+        ctx.lineTo(gx, frontY + extrude - baseH);
+        ctx.stroke();
+      }
+    }
+
+    // ─── Doors & Windows per style (spaced cleanly below roof overhang) ───
+    const facadeTop = frontY + ov + 2;
+
+    if (style === 'house_garage') {
+      const gw = Math.round(w * 0.52);
+      const gh = extrude - ov - 8;
+      const gx = x + 16;
+      const gy = frontY + extrude - gh;
+      ctx.fillStyle = '#3E464D';
+      ctx.fillRect(gx - 3, gy - 2, gw + 6, gh + 2);
+      ctx.fillStyle = '#5B656E';
+      ctx.fillRect(gx, gy, gw, gh);
+      ctx.strokeStyle = 'rgba(20, 26, 32, 0.48)';
+      ctx.lineWidth = 1.5;
+      for (let ry = gy + 4; ry < gy + gh; ry += 5) {
+        ctx.beginPath();
+        ctx.moveTo(gx, ry);
+        ctx.lineTo(gx + gw, ry);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#EAB308';
+      ctx.fillRect(gx - 2, gy - 4, gw + 4, 2.5);
+      ctx.fillStyle = doorColor;
+      ctx.fillRect(x + w - 46, frontY + extrude - 22, 16, 22);
+      drawWindow(x + w - 24, facadeTop + 7, 12, 10, false);
+    } else if (style === 'house_farmhouse') {
+      // Classic wide white X-braced barn doors
+      const bw = 44;
+      const bh = extrude - ov - 9;
+      const bx = x + w * 0.5 - bw * 0.5;
+      const by = frontY + extrude - bh;
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 3);
+      ctx.fillStyle = '#6E1E19';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = trimColor;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(bx + bw * 0.5, by);
+      ctx.lineTo(bx + bw * 0.5, by + bh);
+      ctx.moveTo(bx + 2, by + 2);
+      ctx.lineTo(bx + bw * 0.5 - 2, by + bh - 2);
+      ctx.moveTo(bx + bw * 0.5 - 2, by + 2);
+      ctx.lineTo(bx + 2, by + bh - 2);
+      ctx.moveTo(bx + bw * 0.5 + 2, by + 2);
+      ctx.lineTo(bx + bw - 2, by + bh - 2);
+      ctx.moveTo(bx + bw - 2, by + 2);
+      ctx.lineTo(bx + bw * 0.5 + 2, by + bh - 2);
+      ctx.stroke();
+      drawWindow(x + 18, facadeTop + 7, 18, 13, true);
+      drawWindow(x + w - 36, facadeTop + 7, 18, 13, true);
+    } else if (style === 'house_modern') {
+      // Floor-to-ceiling tinted glass window + recessed walnut entry door
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(x + 16, facadeTop + 5, 76, extrude - ov - 14);
+      ctx.fillStyle = '#38BDF8';
+      ctx.globalAlpha *= 0.42;
+      ctx.fillRect(x + 18, facadeTop + 7, 72, extrude - ov - 18);
+      ctx.globalAlpha = playerBehind ? 0.62 : 1;
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 42, facadeTop + 5);
+      ctx.lineTo(x + 42, frontY + extrude - 7);
+      ctx.moveTo(x + 68, facadeTop + 5);
+      ctx.lineTo(x + 68, frontY + extrude - 7);
+      ctx.stroke();
+      // Warm accent strip & modern front door
+      ctx.fillStyle = '#854D27';
+      ctx.fillRect(x + w - 52, frontY + extrude - 28, 22, 28);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(x + w - 48, frontY + extrude - 18, 2, 9);
+      drawWindow(x + w - 22, facadeTop + 8, 12, 18, true);
+    } else if (style === 'house_diner') {
+      // Striped red & white storefront awning
+      const awningY = facadeTop + 2;
+      const awningH = 10;
+      const stripeW = 11;
+      for (let ax = x + 6; ax < x + w - 6; ax += stripeW) {
+        ctx.fillStyle = Math.floor((ax - x) / stripeW) % 2 === 0 ? '#B91C1C' : '#F8FAFC';
+        ctx.fillRect(ax, awningY, Math.min(stripeW, x + w - 6 - ax), awningH);
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.fillRect(x + 6, awningY + awningH, w - 12, 3);
+      // Wide glowing diner storefront windows + glass door
+      drawWindow(x + 14, awningY + awningH + 5, 42, 16, true);
+      drawWindow(x + w - 56, awningY + awningH + 5, 42, 16, true);
+      ctx.fillStyle = '#1F2937';
+      ctx.fillRect(x + w * 0.5 - 11, frontY + extrude - 23, 22, 23);
+      ctx.fillStyle = '#FCD34D';
+      ctx.fillRect(x + w * 0.5 - 8, frontY + extrude - 19, 16, 11);
+    } else if (style === 'house_colonial') {
+      // Centered double wooden door with white portico columns
+      const dx = x + w * 0.5 - 15;
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(dx - 3, frontY + extrude - 26, 36, 26);
+      ctx.fillStyle = doorColor;
+      ctx.fillRect(dx, frontY + extrude - 24, 14, 24);
+      ctx.fillRect(dx + 16, frontY + extrude - 24, 14, 24);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(dx + 11, frontY + extrude - 12, 2, 2);
+      ctx.fillRect(dx + 17, frontY + extrude - 12, 2, 2);
+      // 4 white colonial porch columns
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(x + 10, frontY + ov, 5, extrude - ov);
+      ctx.fillRect(dx - 11, frontY + ov, 5, extrude - ov);
+      ctx.fillRect(dx + 36, frontY + ov, 5, extrude - ov);
+      ctx.fillRect(x + w - 15, frontY + ov, 5, extrude - ov);
+      drawWindow(x + 24, facadeTop + 7, 20, 15, true);
+      drawWindow(x + w - 44, facadeTop + 7, 20, 15, true);
+    } else if (style === 'house_stone_keep') {
+      // Reinforced steel bunker door + narrow slit windows
+      const dx = x + w * 0.5 - 12;
+      ctx.fillStyle = '#272A2D';
+      ctx.fillRect(dx - 3, frontY + extrude - 27, 30, 27);
+      ctx.fillStyle = '#4B5257';
+      ctx.fillRect(dx, frontY + extrude - 25, 24, 25);
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(dx + 3, frontY + extrude - 20, 18, 2);
+      ctx.fillRect(dx + 3, frontY + extrude - 10, 18, 2);
+      // Narrow fortress slit windows
+      ctx.fillStyle = '#14171A';
+      ctx.fillRect(x + 22, facadeTop + 10, 16, 7);
+      ctx.fillRect(x + w - 38, facadeTop + 10, 16, 7);
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillRect(x + 24, facadeTop + 12, 12, 3);
+      ctx.fillRect(x + w - 36, facadeTop + 12, 12, 3);
+    } else if (style === 'house_greenhouse') {
+      // Framed glass garden door
+      const dx = x + w * 0.5 - 10;
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(dx - 2, frontY + extrude - 25, 24, 25);
+      ctx.fillStyle = 'rgba(130, 210, 194, 0.45)';
+      ctx.fillRect(dx, frontY + extrude - 23, 20, 23);
+    } else {
+      // Cottage, Cabin, Brick, Blue Siding, Victorian
+      const dw = 18;
+      const dh = 23;
+      const dx =
+        style === 'house_cottage' || style === 'house_blue_siding'
+          ? x + w * 0.5 - dw * 0.5
+          : x + w * 0.24;
+      const dy = frontY + extrude - dh;
+      ctx.fillStyle = trimColor;
+      ctx.fillRect(dx - 2, dy - 2, dw + 4, dh + 2);
+      ctx.fillStyle = doorColor;
+      ctx.fillRect(dx, dy, dw, dh);
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.arc(dx + dw - 4, dy + dh * 0.56, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (style === 'house_cottage' || style === 'house_blue_siding') {
+        drawWindow(x + 20, facadeTop + 8, 22, 15, true);
+        drawWindow(x + w - 42, facadeTop + 8, 22, 15, true);
+      } else if (style === 'house_cabin') {
+        drawWindow(x + w - 48, facadeTop + 7, 26, 15, true);
+        ctx.fillStyle = '#2B3B2E';
+        ctx.fillRect(x + w - 53, facadeTop + 6, 4, 17);
+        ctx.fillRect(x + w - 21, facadeTop + 6, 4, 17);
+      } else if (style === 'house_brick' || style === 'house_victorian') {
+        drawWindow(x + 18, facadeTop + 4, 19, 13, true);
+        drawWindow(x + w * 0.5 - 9.5, facadeTop + 4, 19, 13, style === 'house_victorian');
+        drawWindow(x + w - 37, facadeTop + 4, 19, 13, true);
+        drawWindow(x + w - 44, frontY + extrude - 19, 22, 12, true);
+      }
+    }
+
+    // Crisp wall side/bottom border (skip top edge since roof covers it cleanly)
+    ctx.strokeStyle = 'rgba(10, 14, 12, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, frontY);
+    ctx.lineTo(x, frontY + extrude);
+    ctx.lineTo(x + w, frontY + extrude);
+    ctx.lineTo(x + w, frontY);
+    ctx.stroke();
+
+    // ─── 2. Eave Drop Shadow (cleanly BELOW the roof overhang, never crossing facade trim) ───
+    const rx = x - ov;
+    const ry = topY - ov;
+    const rw = w + ov * 2;
+    const rh = h + ov * 2;
+    if (!isFlatRoof) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(x, ry + rh, w, 4);
+    }
+
+    // ─── 3. Roof (Top Surface) ───
+    if (style === 'house_garage') {
+      ctx.fillStyle = roofLight;
+      ctx.fillRect(rx, ry, rw, rh * 0.45);
+      ctx.fillStyle = roofDark;
+      ctx.fillRect(rx, ry + rh * 0.45, rw, rh * 0.55);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      for (let sx = rx + 10; sx < rx + rw - 4; sx += 12) {
+        ctx.fillRect(sx, ry + 3, 2, rh - 6);
+      }
+      // Rooftop AC unit
+      ctx.fillStyle = '#9BA4A8';
+      ctx.fillRect(x + w * 0.62, topY + h * 0.26, 28, 22);
+      ctx.fillStyle = '#333C42';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.62 + 14, topY + h * 0.26 + 11, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6B767C';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.62 + 7, topY + h * 0.26 + 11);
+      ctx.lineTo(x + w * 0.62 + 21, topY + h * 0.26 + 11);
+      ctx.moveTo(x + w * 0.62 + 14, topY + h * 0.26 + 4);
+      ctx.lineTo(x + w * 0.62 + 14, topY + h * 0.26 + 18);
+      ctx.stroke();
+    } else if (style === 'house_modern') {
+      // Flat minimalist roof with parapet lip, cedar deck & glass skylight
+      ctx.fillStyle = roofDark;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(rx + 6, ry + 6, rw - 12, rh - 12);
+      // Warm timber rooftop deck
+      ctx.fillStyle = '#85583A';
+      ctx.fillRect(rx + 14, ry + 14, rw * 0.44, rh - 28);
+      ctx.strokeStyle = 'rgba(40, 22, 10, 0.4)';
+      ctx.lineWidth = 1;
+      for (let py = ry + 20; py < ry + rh - 14; py += 6) {
+        ctx.beginPath();
+        ctx.moveTo(rx + 14, py);
+        ctx.lineTo(rx + 14 + rw * 0.44, py);
+        ctx.stroke();
+      }
+      // Sleek recessed skylight panel
+      ctx.fillStyle = '#1E3A5F';
+      ctx.fillRect(rx + rw * 0.62, ry + 18, rw * 0.26, rh - 36);
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.3)';
+      ctx.fillRect(rx + rw * 0.62 + 3, ry + 21, rw * 0.12, rh - 42);
+    } else if (style === 'house_diner') {
+      // Flat tar-gravel commercial roof with parapet wall & twin exhaust vents
+      ctx.fillStyle = '#33373B';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.fillStyle = '#4B5056';
+      ctx.fillRect(rx + 6, ry + 6, rw - 12, rh - 12);
+      // Parapet highlight edge
+      ctx.strokeStyle = '#9CA3AF';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(rx + 3, ry + 3, rw - 6, rh - 6);
+      // HVAC / exhaust boxes
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(x + 22, topY + 20, 32, 24);
+      ctx.fillRect(x + w - 62, topY + 26, 26, 22);
+      ctx.fillStyle = '#1F2937';
+      ctx.beginPath();
+      ctx.arc(x + 38, topY + 32, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (style === 'house_stone_keep') {
+      // Fortified flat rooftop terrace with crenellated battlements & spotlight crate
+      ctx.fillStyle = roofDark;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.fillStyle = roofLight;
+      ctx.fillRect(rx + 8, ry + 8, rw - 16, rh - 16);
+      // Battlement blocks along north & south parapet
+      ctx.fillStyle = trimColor;
+      for (let bx = rx + 6; bx < rx + rw - 14; bx += 22) {
+        ctx.fillRect(bx, ry - 2, 12, 8);
+        ctx.fillRect(bx, ry + rh - 6, 12, 8);
+      }
+      // Rooftop radio dish / supply box
+      ctx.fillStyle = '#374151';
+      ctx.fillRect(x + 24, topY + 22, 26, 20);
+      ctx.fillStyle = '#94A3B8';
+      ctx.beginPath();
+      ctx.arc(x + w - 34, topY + 34, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1F2937';
+      ctx.beginPath();
+      ctx.arc(x + w - 34, topY + 34, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (style === 'house_greenhouse') {
+      // Translucent glass gabled roof showing foliage beneath
+      ctx.fillStyle = '#1B4332';
+      ctx.fillRect(rx, ry, rw, rh);
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#2D6A4F' : '#40916C';
+        ctx.beginPath();
+        ctx.arc(rx + 26 + i * 24, ry + rh * 0.5 + (i % 2 === 0 ? -12 : 12), 14, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const midY = ry + rh * 0.5;
+      ctx.fillStyle = roofLight;
+      ctx.fillRect(rx, ry, rw, rh * 0.5);
+      ctx.fillStyle = roofDark;
+      ctx.fillRect(rx, midY, rw, rh * 0.5);
+      // Dark iron glass mullions
+      ctx.strokeStyle = trimColor;
+      ctx.lineWidth = 1.6;
+      for (let gx = rx + 22; gx < rx + rw - 6; gx += 22) {
+        ctx.beginPath();
+        ctx.moveTo(gx, ry);
+        ctx.lineTo(gx, ry + rh);
+        ctx.stroke();
+      }
+      ctx.fillStyle = ridgeColor;
+      ctx.fillRect(rx - 1, midY - 2.5, rw + 2, 5);
+    } else {
+      // Gabled pitched shingle roof (Cottage, Cabin, Brick, Colonial, Farmhouse, Blue Siding, Victorian)
+      const midY = ry + rh * 0.5;
+      ctx.fillStyle = roofLight;
+      ctx.fillRect(rx, ry, rw, rh * 0.5);
+      ctx.fillStyle = roofDark;
+      ctx.fillRect(rx, midY, rw, rh * 0.5);
+
+      // Shingle rows
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+      ctx.lineWidth = 1.2;
+      for (let sy = ry + 9; sy < ry + rh - 3; sy += 9) {
+        if (Math.abs(sy - midY) < 4) continue;
+        ctx.beginPath();
+        ctx.moveTo(rx + 2, sy);
+        ctx.lineTo(rx + rw - 2, sy);
+        ctx.stroke();
+      }
+      // Subtle vertical shingle seams
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      for (let sy = ry + 9; sy < ry + rh - 3; sy += 9) {
+        const shift = (Math.floor(sy / 9) % 2) * 8;
+        for (let sx = rx + 10 + shift; sx < rx + rw - 4; sx += 16) {
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 9);
+          ctx.lineTo(sx, sy);
+          ctx.stroke();
+        }
+      }
+
+      // Ridge cap
+      ctx.fillStyle = ridgeColor;
+      ctx.fillRect(rx - 1, midY - 3, rw + 2, 6);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(rx, midY - 3, rw, 1.5);
+
+      // Signature rooftop details per house style
+      if (style === 'house_cottage' || style === 'house_cabin' || style === 'house_colonial') {
+        const chx = style === 'house_cabin' ? x + w - 42 : x + 24;
+        const chy = topY + 14;
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(chx + 3, chy + 3, 18, 16);
+        ctx.fillStyle = style === 'house_cabin' ? '#575B58' : '#7D3225';
+        ctx.fillRect(chx, chy, 18, 16);
+        ctx.fillStyle = '#2B2B2B';
+        ctx.fillRect(chx + 3, chy + 3, 12, 10);
+      } else if (style === 'house_brick') {
+        ctx.fillStyle = '#4B5563';
+        ctx.fillRect(x + w * 0.56, topY + 14, 28, 18);
+        ctx.fillStyle = '#25394D';
+        ctx.fillRect(x + w * 0.56 + 3, topY + 17, 22, 12);
+        ctx.fillStyle = 'rgba(147, 197, 253, 0.25)';
+        ctx.fillRect(x + w * 0.56 + 3, topY + 17, 10, 5);
+      } else if (style === 'house_farmhouse') {
+        // Twin galvanized barn roof cupolas/vents
+        for (const vx of [x + w * 0.28, x + w * 0.68]) {
+          ctx.fillStyle = '#94A3B8';
+          ctx.fillRect(vx - 8, midY - 9, 16, 16);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(vx - 5, midY - 6, 10, 10);
+        }
+      } else if (style === 'house_blue_siding') {
+        // Small dormer gable peak on front slope
+        const dgx = x + w * 0.5 - 18;
+        ctx.fillStyle = trimColor;
+        ctx.fillRect(dgx, midY + 8, 36, 22);
+        ctx.fillStyle = roofLight;
+        ctx.fillRect(dgx - 3, midY + 6, 42, 10);
+      } else if (style === 'house_victorian') {
+        // Corner conical turret cap
+        const tx = x + 26;
+        const ty = topY + 28;
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.beginPath();
+        ctx.arc(tx + 4, ty + 4, 23, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#3A2A45';
+        ctx.beginPath();
+        ctx.arc(tx, ty, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#5F4670';
+        ctx.beginPath();
+        ctx.arc(tx - 3, ty - 3, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#D4AF37';
+        ctx.beginPath();
+        ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Crisp outer roof outline
+    ctx.strokeStyle = 'rgba(10, 14, 12, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(rx, ry, rw, rh);
+
+    // Subtle open doorway indicator on enterable houses so players immediately notice they can enter!
+    if (obs.enterable) {
+      const doorW = obs.doorWidth ?? 58;
+      const doorX = x + (w - doorW) * 0.5;
+      const openH = 12;
+      const openY = y + h - openH;
+      // Warm interior glow peeking out of doorway
+      const glowG = ctx.createLinearGradient(0, openY, 0, y + h + 10);
+      glowG.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
+      glowG.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = glowG;
+      ctx.fillRect(doorX, openY, doorW, openH + 10);
+      // Dark open doorway recess
+      ctx.fillStyle = 'rgba(18, 12, 8, 0.86)';
+      ctx.fillRect(doorX + 3, y + h - 8, doorW - 6, 8);
+      // Crisp doorway jamb trim
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.78)';
+      ctx.fillRect(doorX + 1, y + h - 10, 2.5, 10);
+      ctx.fillRect(doorX + doorW - 3.5, y + h - 10, 2.5, 10);
+    }
+
+    ctx.restore();
+  }
+
   private drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle, player: PlayerState): void {
+    if (obs.isWall) return;
+    if (this.isHouseStyle(obs.style)) {
+      this.drawHouse(ctx, obs, player);
+      return;
+    }
     const { x, y, w, h, extrude, style } = obs;
 
     const playerBehind =
@@ -174,9 +1214,255 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawObstacleShadow(ctx: CanvasRenderingContext2D, obs: Obstacle): void {
+  private drawObstacleShadow(ctx: CanvasRenderingContext2D, obs: Obstacle, player?: PlayerState): void {
+    if (obs.isWall) return;
+    if (obs.enterable && player && this.isPlayerInsideHouse(player, obs)) return;
+    const { x, y, w, h } = obs;
+    if (this.isHouseStyle(obs.style)) {
+      // Connected diagonal cast shadow polygon (zero floating gap under bottom-left corner!)
+      const dx = 18;
+      const dy = 14;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+      ctx.beginPath();
+      ctx.moveTo(x - 4, y + h);
+      ctx.lineTo(x + dx - 3, y + h + dy + 3);
+      ctx.lineTo(x + w + dx + 4, y + h + dy + 3);
+      ctx.lineTo(x + w + dx + 4, y + dy - 16);
+      ctx.lineTo(x + w, y - 16);
+      ctx.lineTo(x - 4, y + h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tight inner grounded contact shadow hugging the house perimeter
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(x - 1, y + h);
+      ctx.lineTo(x + dx * 0.55, y + h + dy * 0.62);
+      ctx.lineTo(x + w + dx * 0.65, y + h + dy * 0.62);
+      ctx.lineTo(x + w + dx * 0.65, y - 10);
+      ctx.lineTo(x + w, y - 10);
+      ctx.lineTo(x - 1, y + h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Direct base contact darkening right beneath the foundation edge
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.fillRect(x - 2, y + h - 2, w + 6, 5);
+      ctx.restore();
+      return;
+    }
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.fillRect(obs.x + 12, obs.y + 12, obs.w, obs.h);
+    ctx.fillRect(x + 12, y + 12, w, h);
+  }
+
+  private drawNaturePropGround(ctx: CanvasRenderingContext2D, prop: SectorProp): void {
+    ctx.save();
+    if (prop.kind === 'dirt_path') {
+      const w = prop.w ?? 48;
+      const h = prop.h ?? 64;
+      const x = prop.x;
+      const y = prop.y;
+      ctx.fillStyle = 'rgba(108, 84, 54, 0.52)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, [6, 6, 16, 16]);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(138, 108, 70, 0.36)';
+      ctx.beginPath();
+      ctx.roundRect(x + 5, y + 3, w - 10, h - 9, [4, 4, 12, 12]);
+      ctx.fill();
+      // Subtle pebbles
+      ctx.fillStyle = 'rgba(82, 66, 46, 0.45)';
+      for (let i = 0; i < 4; i++) {
+        const px = x + 9 + ((i * 17 + (prop.variant ?? 0) * 9) % Math.max(8, w - 18));
+        const py = y + 10 + ((i * 23) % Math.max(8, h - 20));
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (prop.kind === 'puddle') {
+      const r = prop.radius ?? 26;
+      ctx.translate(prop.x, prop.y);
+      ctx.rotate(prop.angle ?? 0);
+      ctx.fillStyle = 'rgba(20, 46, 62, 0.52)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.15, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(56, 118, 152, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.16, -r * 0.12, r * 0.7, r * 0.36, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.28, -r * 0.2, r * 0.28, r * 0.1, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (prop.kind === 'fence') {
+      const w = prop.w ?? 34;
+      const h = prop.h ?? 10;
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.fillRect(prop.x + 2, prop.y + 4, w + 2, h - 1);
+      // Rails
+      ctx.fillStyle = '#6E4C2E';
+      ctx.fillRect(prop.x, prop.y + 2, w, 3);
+      ctx.fillRect(prop.x, prop.y + 6, w, 2.5);
+      // Posts
+      ctx.fillStyle = '#8A623D';
+      for (let px = prop.x; px <= prop.x + w - 4; px += 10) {
+        ctx.fillRect(px, prop.y - 2, 4, h + 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawNaturePropCanopy(
+    ctx: CanvasRenderingContext2D,
+    prop: SectorProp,
+    player: PlayerState,
+    time: number
+  ): void {
+    const r = prop.radius ?? 28;
+    const sway = Math.sin(time * 1.15 + prop.x * 0.03 + prop.y * 0.02) * 1.4;
+    ctx.save();
+
+    if (prop.kind === 'lamp') {
+      // Base shadow + metal streetlamp post
+      ctx.fillStyle = 'rgba(0,0,0,0.46)';
+      ctx.beginPath();
+      ctx.ellipse(prop.x + 3, prop.y + 5, 7, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2A3138';
+      ctx.fillRect(prop.x - 2, prop.y - 18, 4, 21);
+      ctx.fillStyle = '#1C2228';
+      ctx.beginPath();
+      ctx.arc(prop.x, prop.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Warm amber bulb cap
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(prop.x, prop.y - 19, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (prop.kind === 'bush') {
+      ctx.fillStyle = 'rgba(0,0,0,0.38)';
+      ctx.beginPath();
+      ctx.ellipse(prop.x + 4, prop.y + 6, r * 1.04, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const dark = prop.variant === 1 ? '#1A4224' : '#1E4C29';
+      const mid = prop.variant === 2 ? '#2B6834' : '#266131';
+      const hi = prop.variant === 0 ? '#448E48' : '#3A7F3E';
+
+      ctx.fillStyle = dark;
+      ctx.beginPath();
+      ctx.arc(prop.x, prop.y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = mid;
+      ctx.beginPath();
+      ctx.arc(prop.x - r * 0.25 + sway * 0.3, prop.y - r * 0.18, r * 0.68, 0, Math.PI * 2);
+      ctx.arc(prop.x + r * 0.28 + sway * 0.3, prop.y - r * 0.1, r * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = hi;
+      ctx.beginPath();
+      ctx.arc(prop.x - r * 0.15 + sway * 0.4, prop.y - r * 0.32, r * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (prop.variant === 2) {
+        // Tiny red berries for visual charm
+        ctx.fillStyle = '#EF4444';
+        ctx.beginPath();
+        ctx.arc(prop.x + 4, prop.y - 2, 1.8, 0, Math.PI * 2);
+        ctx.arc(prop.x - 5, prop.y + 2, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Trees (oak / pine): smoothly fade canopy when player walks underneath
+    const distToPlayer = Math.hypot(player.x - prop.x, player.y - prop.y);
+    const underCanopy = distToPlayer < r + 14;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(prop.x + 12, prop.y + 11, r * 1.05, r * 0.84, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Trunk
+    ctx.fillStyle = '#4E3422';
+    ctx.beginPath();
+    ctx.arc(prop.x, prop.y + 2, Math.max(5, r * 0.2), 0, Math.PI * 2);
+    ctx.fill();
+
+    if (underCanopy) {
+      ctx.globalAlpha = 0.38;
+    }
+
+    if (prop.kind === 'tree_pine') {
+      const tiers = [
+        { rad: r * 1.02, col: '#173A26', offY: -3 },
+        { rad: r * 0.78, col: '#1F4E32', offY: -10 },
+        { rad: r * 0.5, col: '#2D6B43', offY: -17 },
+      ];
+      for (const tier of tiers) {
+        ctx.fillStyle = tier.col;
+        ctx.beginPath();
+        const spikes = 7;
+        for (let i = 0; i < spikes * 2; i++) {
+          const ang = (i * Math.PI) / spikes + (prop.angle ?? 0);
+          const rad = i % 2 === 0 ? tier.rad : tier.rad * 0.62;
+          const px = prop.x + sway * (tier.offY / -12) + Math.cos(ang) * rad;
+          const py = prop.y + tier.offY + Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      // Lush layered oak canopy
+      ctx.fillStyle = '#183C22';
+      ctx.beginPath();
+      ctx.arc(prop.x + sway * 0.4, prop.y - 6, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = prop.variant === 1 ? '#296535' : '#23592E';
+      ctx.beginPath();
+      ctx.arc(prop.x - r * 0.32 + sway * 0.6, prop.y - 10, r * 0.62, 0, Math.PI * 2);
+      ctx.arc(prop.x + r * 0.3 + sway * 0.6, prop.y - 8, r * 0.58, 0, Math.PI * 2);
+      ctx.arc(prop.x + sway * 0.6, prop.y - r * 0.34, r * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = prop.variant === 2 ? '#4D964B' : '#3C8542';
+      ctx.beginPath();
+      ctx.arc(prop.x - r * 0.16 + sway * 0.8, prop.y - 16, r * 0.42, 0, Math.PI * 2);
+      ctx.arc(prop.x + r * 0.18 + sway * 0.8, prop.y - 13, r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawLampLightPool(ctx: CanvasRenderingContext2D, prop: SectorProp, time: number): void {
+    const flicker = 0.92 + Math.sin(time * 4.5 + prop.x) * 0.08;
+    const rad = (prop.radius ?? 120) * flicker;
+    const g = ctx.createRadialGradient(prop.x, prop.y - 14, 4, prop.x, prop.y - 14, rad);
+    g.addColorStop(0, 'rgba(254, 240, 138, 0.34)');
+    g.addColorStop(0.38, 'rgba(251, 191, 36, 0.16)');
+    g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(prop.x, prop.y - 14, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   private drawBarrel(ctx: CanvasRenderingContext2D, b: ExplosiveBarrel, time: number): void {
@@ -580,6 +1866,27 @@ export class GameRenderer {
     ctx.ellipse(z.x + 3, z.y + 6, r * 0.95, r * 0.72, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    if (z.isBoss) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 6);
+      const charging = Boolean(z.bossChargeTimer && z.bossChargeTimer > 0);
+      const auraR = r + 10 + pulse * 5;
+      const bg = ctx.createRadialGradient(z.x, z.y, r * 0.4, z.x, z.y, auraR);
+      bg.addColorStop(0, charging ? 'rgba(249, 115, 22, 0.42)' : 'rgba(239, 68, 68, 0.28)');
+      bg.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, auraR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = charging
+        ? `rgba(253, 186, 116, ${0.7 + pulse * 0.3})`
+        : `rgba(251, 191, 36, ${0.42 + pulse * 0.35})`;
+      ctx.lineWidth = charging ? 2.8 : 2;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, r + 6 + pulse * 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     if (z.explosive) {
       const pulse = 0.5 + 0.5 * Math.sin(time * 9);
       ctx.strokeStyle = `rgba(253, 224, 71, ${0.28 + pulse * 0.35})`;
@@ -651,14 +1958,14 @@ export class GameRenderer {
       ctx.fillRect(bx, by, bw * Math.max(0, z.hp / z.maxHp), bh);
     }
 
-    const label = `Nv.${z.level}`;
+    const label = z.isBoss ? `CHEFE` : `Nv.${z.level}`;
     const tagY = z.y - r - (z.hp < z.maxHp ? 22 : 15);
-    const tagW = z.isBoss ? 36 : 28;
+    const tagW = z.isBoss ? 44 : 28;
     const tagH = 13;
-    ctx.fillStyle = 'rgba(5, 10, 20, 0.8)';
+    ctx.fillStyle = z.isBoss ? 'rgba(69, 10, 10, 0.92)' : 'rgba(5, 10, 20, 0.8)';
     ctx.fillRect(z.x - tagW * 0.5, tagY - tagH * 0.5, tagW, tagH);
-    ctx.strokeStyle = z.isBoss ? 'rgba(251, 191, 36, 0.65)' : 'rgba(148, 163, 184, 0.25)';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = z.isBoss ? 'rgba(251, 191, 36, 0.88)' : 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = z.isBoss ? 1.2 : 0.8;
     ctx.strokeRect(z.x - tagW * 0.5, tagY - tagH * 0.5, tagW, tagH);
     ctx.font = '700 8.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
@@ -674,9 +1981,11 @@ export class GameRenderer {
     player: PlayerState,
     obstacles: Obstacle[],
     zombies: Zombie[],
-    showLaser: boolean
+    showLaser: boolean,
+    skinId?: PlayerSkinId
   ): void {
     const { x, y, angle, radius } = player;
+    const skin = getSkinById(skinId);
 
     ctx.save();
     ctx.strokeStyle = player.dashTimeLeft > 0 ? 'rgba(56, 189, 248, 0.55)' : 'rgba(96, 165, 250, 0.22)';
@@ -747,10 +2056,18 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    ctx.fillStyle = player.hurtFlash > 0 ? '#FCA5A5' : '#0284C7';
+    ctx.fillStyle = player.hurtFlash > 0 ? '#FCA5A5' : skin.bodyColor;
     ctx.beginPath();
     ctx.ellipse(-2, 0, radius * 0.82, radius * 0.96, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Tactical vest accent stripe
+    if (player.hurtFlash <= 0) {
+      ctx.fillStyle = skin.vestColor;
+      ctx.beginPath();
+      ctx.ellipse(-3.5, 0, radius * 0.58, radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.fillStyle = '#E2E8F0';
     ctx.beginPath();
@@ -788,12 +2105,12 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    ctx.fillStyle = player.hurtFlash > 0 ? '#FFFFFF' : '#38BDF8';
+    ctx.fillStyle = player.hurtFlash > 0 ? '#FFFFFF' : skin.headColor;
     ctx.beginPath();
     ctx.arc(0, 0, radius * 0.56, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#E0F2FE';
+    ctx.fillStyle = skin.helmetColor;
     ctx.beginPath();
     ctx.arc(radius * 0.28, 0, radius * 0.24, 0, Math.PI * 2);
     ctx.fill();
@@ -880,7 +2197,8 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    ctx.fillStyle = downed ? '#7F1D1D' : hurtFlash > 0 ? '#FCA5A5' : color;
+    const rpSkin = rp.skinId ? getSkinById(rp.skinId) : null;
+    ctx.fillStyle = downed ? '#7F1D1D' : hurtFlash > 0 ? '#FCA5A5' : rpSkin ? rpSkin.bodyColor : color;
     ctx.beginPath();
     ctx.ellipse(-2, 0, radius * 0.82, radius * 0.96, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -901,12 +2219,12 @@ export class GameRenderer {
       }
     }
 
-    ctx.fillStyle = hurtFlash > 0 ? '#FFFFFF' : '#E2E8F0';
+    ctx.fillStyle = hurtFlash > 0 ? '#FFFFFF' : rpSkin ? rpSkin.headColor : '#E2E8F0';
     ctx.beginPath();
     ctx.arc(0, 0, radius * 0.54, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = downed ? '#FCA5A5' : color;
+    ctx.fillStyle = downed ? '#FCA5A5' : rpSkin ? rpSkin.helmetColor : color;
     ctx.beginPath();
     ctx.arc(radius * 0.26, 0, radius * 0.23, 0, Math.PI * 2);
     ctx.fill();
@@ -995,9 +2313,11 @@ export class GameRenderer {
     const {
       player,
       localPlayerName,
+      localSkinId,
       remotePlayers = [],
       obstacles,
       barrels,
+      props = [],
       turrets,
       mines,
       henchmen,
@@ -1016,9 +2336,11 @@ export class GameRenderer {
       cameraY,
       time,
       showLaser,
+      mapTheme = 'city',
     } = state;
+    const isClassic = mapTheme === 'classic';
 
-    ctx.fillStyle = '#04060E';
+    ctx.fillStyle = isClassic ? '#070B12' : '#0D1F13';
     ctx.fillRect(0, 0, width, height);
 
     const viewLeft = cameraX - width * 0.5;
@@ -1038,6 +2360,28 @@ export class GameRenderer {
     const minSy = Math.floor((viewTop + halfSector) / SECTOR_SIZE);
     const maxSy = Math.floor((viewBottom + halfSector) / SECTOR_SIZE);
 
+    if (isClassic) {
+      // Classic dark industrial concrete/grid floor
+      ctx.fillStyle = '#0E1520';
+      ctx.fillRect(viewLeft - 2, viewTop - 2, width + 4, height + 4);
+      // Subtle alternating floor tiles
+      ctx.fillStyle = 'rgba(22, 34, 52, 0.35)';
+      for (let gx = startX; gx <= viewRight + TILE_SIZE; gx += TILE_SIZE) {
+        for (let gy = startY; gy <= viewBottom + TILE_SIZE; gy += TILE_SIZE) {
+          if ((Math.round(gx / TILE_SIZE) + Math.round(gy / TILE_SIZE)) % 2 === 0) {
+            ctx.fillRect(gx, gy, TILE_SIZE, TILE_SIZE);
+          }
+        }
+      }
+    } else {
+      // Seamless procedural grass ground texture
+      const grass = this.ensureGrassPattern(ctx);
+      if (grass) {
+        ctx.fillStyle = grass;
+        ctx.fillRect(viewLeft - 2, viewTop - 2, width + 4, height + 4);
+      }
+    }
+
     // Subtle floor tint per special sector identity
     for (let sx = minSx; sx <= maxSx; sx++) {
       for (let sy = minSy; sy <= maxSy; sy++) {
@@ -1049,8 +2393,8 @@ export class GameRenderer {
       }
     }
 
-    // Floor grid lines
-    ctx.strokeStyle = 'rgba(30, 58, 108, 0.28)';
+    // Grid lines (crisper in classic industrial mode, ultra-subtle in city grass mode)
+    ctx.strokeStyle = isClassic ? 'rgba(51, 74, 102, 0.36)' : 'rgba(12, 30, 18, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let gx = startX; gx <= viewRight + TILE_SIZE; gx += TILE_SIZE) {
@@ -1063,15 +2407,8 @@ export class GameRenderer {
     }
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(71, 107, 168, 0.28)';
-    for (let gx = startX; gx <= viewRight + TILE_SIZE; gx += TILE_SIZE) {
-      for (let gy = startY; gy <= viewBottom + TILE_SIZE; gy += TILE_SIZE) {
-        ctx.fillRect(gx - 1, gy - 1, 2, 2);
-      }
-    }
-
     // Major sector borders + floor labels with identity
-    ctx.strokeStyle = 'rgba(56, 98, 165, 0.36)';
+    ctx.strokeStyle = isClassic ? 'rgba(96, 165, 250, 0.28)' : 'rgba(134, 198, 138, 0.24)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let sx = minSx; sx <= maxSx + 1; sx++) {
@@ -1095,26 +2432,31 @@ export class GameRenderer {
         const sKind = sectorKinds.get(`${sx},${sy}`) ?? 'normal';
         const meta = SECTOR_KIND_META[sKind];
         ctx.font = '600 11px "JetBrains Mono", monospace';
-        ctx.fillStyle = 'rgba(148, 179, 224, 0.34)';
+        ctx.fillStyle = isClassic ? 'rgba(148, 163, 184, 0.34)' : 'rgba(196, 232, 188, 0.36)';
         ctx.fillText(formatSectorCoord(sx, sy).toUpperCase(), cx + 52, cy + 16);
         if (meta.badge) {
           ctx.font = '700 9px "JetBrains Mono", monospace';
           ctx.fillStyle = meta.color;
-          ctx.globalAlpha = 0.45;
+          ctx.globalAlpha = 0.52;
           ctx.fillText(meta.badge, cx + 52, cy + 30);
           ctx.globalAlpha = 1;
         }
       }
     }
 
-    // Radial floor illumination
-    const floorGlow = ctx.createRadialGradient(player.x, player.y, 18, player.x, player.y, 340);
-    floorGlow.addColorStop(0, 'rgba(37, 99, 235, 0.14)');
-    floorGlow.addColorStop(0.55, 'rgba(15, 23, 42, 0.08)');
+    // Radial flashlight illumination over the floor
+    const floorGlow = ctx.createRadialGradient(player.x, player.y, 18, player.x, player.y, 350);
+    if (isClassic) {
+      floorGlow.addColorStop(0, 'rgba(148, 197, 255, 0.16)');
+      floorGlow.addColorStop(0.55, 'rgba(56, 98, 148, 0.08)');
+    } else {
+      floorGlow.addColorStop(0, 'rgba(218, 244, 182, 0.16)');
+      floorGlow.addColorStop(0.55, 'rgba(92, 152, 88, 0.08)');
+    }
     floorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = floorGlow;
     ctx.beginPath();
-    ctx.arc(player.x, player.y, 340, 0, Math.PI * 2);
+    ctx.arc(player.x, player.y, 350, 0, Math.PI * 2);
     ctx.fill();
 
     // Toxic clouds
@@ -1153,13 +2495,32 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Ground shadows
+    // Ground-layer natural scenery props (dirt paths, puddles, wooden fences)
+    const visProps = props.filter(
+      (p) =>
+        p.x + (p.w ?? p.radius ?? 40) > viewLeft - 140 &&
+        p.x - (p.radius ?? 40) < viewRight + 140 &&
+        p.y + (p.h ?? p.radius ?? 40) > viewTop - 140 &&
+        p.y - (p.radius ?? 40) < viewBottom + 140
+    );
+    for (const p of visProps) {
+      if (p.kind === 'dirt_path' || p.kind === 'puddle' || p.kind === 'fence') {
+        this.drawNaturePropGround(ctx, p);
+      }
+    }
+
+    // Ground shadows + enterable house interiors (drawn BEFORE loot & entities so you walk inside!)
     const pad = 160;
     const visObstacles = obstacles.filter(
       (o) => o.x + o.w > viewLeft - pad && o.x < viewRight + pad && o.y + o.h > viewTop - pad && o.y < viewBottom + pad
     );
     for (const obs of visObstacles) {
-      this.drawObstacleShadow(ctx, obs);
+      this.drawObstacleShadow(ctx, obs, player);
+    }
+    for (const obs of visObstacles) {
+      if (obs.enterable && obs.isHouseShell) {
+        this.drawHouseInterior(ctx, obs);
+      }
     }
 
     // Proximity mines on floor
@@ -1178,8 +2539,10 @@ export class GameRenderer {
     // Depth-sorted entities (obstacles, barrels, turrets, zombies, player, airdrop)
     const drawList: { sortY: number; draw: () => void }[] = [];
     for (const obs of visObstacles) {
+      if (obs.isWall) continue;
+      // When player is inside an enterable house, keep cutaway walls cleanly rendered
       drawList.push({
-        sortY: obs.y + obs.h,
+        sortY: obs.enterable && this.isPlayerInsideHouse(player, obs) ? obs.y + obs.h - 2000 : obs.y + obs.h,
         draw: () => this.drawObstacle(ctx, obs, player),
       });
     }
@@ -1228,7 +2591,7 @@ export class GameRenderer {
     drawList.push({
       sortY: player.y + player.radius * 0.5,
       draw: () => {
-        this.drawPlayer(ctx, player, visObstacles, visZombies, showLaser);
+        this.drawPlayer(ctx, player, visObstacles, visZombies, showLaser, localSkinId);
         if (localPlayerName) {
           this.drawNameTag(ctx, player.x, player.y - player.radius - 20, localPlayerName, '#38BDF8');
         }
@@ -1238,6 +2601,13 @@ export class GameRenderer {
     drawList.sort((a, b) => a.sortY - b.sortY);
     for (const entry of drawList) {
       entry.draw();
+    }
+
+    // Canopy layer natural scenery props (trees, bushes, streetlamp posts)
+    for (const p of visProps) {
+      if (p.kind === 'tree_oak' || p.kind === 'tree_pine' || p.kind === 'bush' || p.kind === 'lamp') {
+        this.drawNaturePropCanopy(ctx, p, player, time);
+      }
     }
 
     // Bullet tracers
@@ -1327,13 +2697,30 @@ export class GameRenderer {
     const pScreenY = player.y - viewTop;
     const outerRadius = Math.max(460, Math.min(width, height) * 0.72);
     const veil = ctx.createRadialGradient(pScreenX, pScreenY, 105, pScreenX, pScreenY, outerRadius);
-    veil.addColorStop(0, 'rgba(3, 5, 13, 0)');
-    veil.addColorStop(0.32, 'rgba(3, 5, 13, 0.22)');
-    veil.addColorStop(0.68, 'rgba(3, 5, 14, 0.74)');
-    veil.addColorStop(1, 'rgba(2, 4, 10, 0.88)');
+    if (isClassic) {
+      veil.addColorStop(0, 'rgba(4, 8, 16, 0)');
+      veil.addColorStop(0.34, 'rgba(4, 8, 16, 0.2)');
+      veil.addColorStop(0.7, 'rgba(3, 6, 12, 0.72)');
+      veil.addColorStop(1, 'rgba(2, 5, 10, 0.88)');
+    } else {
+      veil.addColorStop(0, 'rgba(6, 14, 8, 0)');
+      veil.addColorStop(0.34, 'rgba(6, 14, 8, 0.18)');
+      veil.addColorStop(0.7, 'rgba(5, 11, 6, 0.68)');
+      veil.addColorStop(1, 'rgba(3, 8, 5, 0.84)');
+    }
 
     ctx.fillStyle = veil;
     ctx.fillRect(0, 0, width, height);
+
+    // Warm golden streetlamp light pools shining through the night veil
+    ctx.save();
+    ctx.translate(Math.round(-viewLeft), Math.round(-viewTop));
+    for (const p of visProps) {
+      if (p.kind === 'lamp') {
+        this.drawLampLightPool(ctx, p, time);
+      }
+    }
+    ctx.restore();
 
     // Subtle readability pass outside spotlight
     ctx.save();

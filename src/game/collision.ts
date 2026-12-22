@@ -6,6 +6,9 @@ export function resolveCircleRect(
   radius: number,
   rect: Obstacle
 ): { x: number; y: number; hit: boolean } {
+  if (rect.isHouseShell) {
+    return { x: cx, y: cy, hit: false };
+  }
   const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
   const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
   const dx = cx - closestX;
@@ -40,10 +43,12 @@ export function resolveCircleRect(
 }
 
 export function pointInRect(px: number, py: number, rect: Obstacle): boolean {
+  if (rect.isHouseShell) return false;
   return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
 }
 
 export function circleIntersectsRect(cx: number, cy: number, radius: number, rect: Obstacle): boolean {
+  if (rect.isHouseShell) return false;
   const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
   const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
   const dx = cx - closestX;
@@ -62,6 +67,7 @@ export function rayRectIntersect(
   maxDist: number,
   rect: Obstacle
 ): number | null {
+  if (rect.isHouseShell) return null;
   let tmin = 0;
   let tmax = maxDist;
 

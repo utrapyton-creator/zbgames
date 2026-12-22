@@ -1,14 +1,23 @@
-import { ArrowRight, Monitor, RefreshCw, Shuffle, Smartphone, User, Users } from 'lucide-react';
+import { ArrowRight, Box, Building2, Lock, Monitor, RefreshCw, Shuffle, Smartphone, User, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fetchActiveRooms, hasCustomMpServer, isVercelHost } from '../game/mpConfig';
 import { MP_DEFAULT_ROOM, type AppGameMode, type MpRoomSummary } from '../game/mpTypes';
-import type { PlatformMode } from '../game/types';
+import {
+  computeLevelFromXp,
+  loadProgression,
+  PLAYER_SKINS,
+  setSelectedSkin,
+  type PlayerSkinId,
+} from '../game/progression';
+import type { MapTheme, PlatformMode } from '../game/types';
 import { APP_VERSION } from '../game/version';
 
 interface PlatformModalProps {
   initialMode: PlatformMode;
   initialGameMode: AppGameMode;
   initialName: string;
+  initialMapTheme: MapTheme;
+  onMapThemeChange: (theme: MapTheme) => void;
   onStartSolo: (platform: PlatformMode) => void;
   onStartMultiplayer: (platform: PlatformMode, name: string, roomCode: string) => void;
 }
@@ -26,17 +35,33 @@ export function PlatformModal({
   initialMode,
   initialGameMode,
   initialName,
+  initialMapTheme,
+  onMapThemeChange,
   onStartSolo,
   onStartMultiplayer,
 }: PlatformModalProps) {
   const [gameMode, setGameMode] = useState<AppGameMode>(initialGameMode);
   const [platform, setPlatform] = useState<PlatformMode>(initialMode);
+  const [mapTheme, setMapTheme] = useState<MapTheme>(initialMapTheme);
   const [name, setName] = useState<string>(initialName);
   const [roomCode, setRoomCode] = useState<string>(MP_DEFAULT_ROOM);
   const [error, setError] = useState<string | null>(null);
   const [rooms, setRooms] = useState<MpRoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [serverUnavailable, setServerUnavailable] = useState(false);
+  const [progression, setProgression] = useState(() => loadProgression());
+
+  useEffect(() => {
+    setProgression(loadProgression());
+  }, []);
+
+  const lvlInfo = computeLevelFromXp(progression.xp);
+  const xpPct = Math.max(0, Math.min(100, Math.round((lvlInfo.xpIntoLevel / Math.max(1, lvlInfo.xpForNext)) * 100)));
+
+  const handleSelectSkin = (skinId: PlayerSkinId, unlockLevel: number) => {
+    if (progression.level < unlockLevel) return;
+    setProgression(setSelectedSkin(skinId));
+  };
 
   const fetchRooms = async () => {
     setLoadingRooms(true);
@@ -249,6 +274,9 @@ export function PlatformModal({
                         {r.playerCount}/{r.maxPlayers}
                       </span>
                       <span className="text-slate-500">Onda {r.wave}</span>
+                      <span className="text-[10px] text-sky-400/90">
+                        {r.mapTheme === 'classic' ? 'Clássico' : 'Cidade'}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -257,34 +285,132 @@ export function PlatformModal({
           </div>
         )}
 
-        {/* Platform Toggle */}
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0F1625]/70 px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-slate-300">Controles:</span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPlatform('pc')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                platform === 'pc'
-                  ? 'border-blue-500/60 bg-blue-500/20 text-blue-300'
-                  : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
-              }`}
-            >
-              <Monitor className="h-3.5 w-3.5" />
-              PC
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlatform('mobile')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                platform === 'mobile'
-                  ? 'border-blue-500/60 bg-blue-500/20 text-blue-300'
-                  : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              Celular
-            </button>
+        {/* Character Skin & Progression Track */}
+        <div className="mt-4 rounded-xl border border-slate-800 bg-[#0F1625]/70 p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-display text-xs font-bold text-amber-300 whitespace-nowrap">
+                NÍVEL {progression.level}
+              </span>
+              <span className="text-[10px] font-mono-num text-slate-400 whitespace-nowrap">
+                {lvlInfo.xpIntoLevel}/{lvlInfo.xpForNext} XP
+              </span>
+            </div>
+            <span className="text-[10px] font-semibold tracking-wider text-slate-400 whitespace-nowrap">
+              SKIN DO PERSONAGEM
+            </span>
+          </div>
+          <div className="mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full bg-gradient-to-r from-sky-400 to-amber-400 transition-all duration-200"
+              style={{ width: `${xpPct}%` }}
+            />
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+            {PLAYER_SKINS.map((skin) => {
+              const unlocked = progression.level >= skin.unlockLevel;
+              const selected = progression.selectedSkin === skin.id;
+              return (
+                <button
+                  key={skin.id}
+                  type="button"
+                  disabled={!unlocked}
+                  onClick={() => handleSelectSkin(skin.id, skin.unlockLevel)}
+                  title={unlocked ? `${skin.name} — ${skin.description}` : `Desbloqueia no Nível ${skin.unlockLevel}`}
+                  className={`flex flex-col items-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-all ${
+                    selected
+                      ? 'border-sky-400 bg-sky-500/20 shadow-[0_0_0_1px_rgba(56,189,248,0.35)] cursor-pointer'
+                      : unlocked
+                      ? 'border-slate-700/80 bg-[#0B101B] hover:border-slate-500 cursor-pointer'
+                      : 'border-slate-800/80 bg-[#080C15]/70 opacity-60 cursor-not-allowed'
+                  }`}
+                >
+                  <span className="relative flex h-6 w-6 items-center justify-center rounded-full border border-white/25 shadow-inner" style={{ backgroundColor: skin.bodyColor }}>
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: skin.helmetColor }} />
+                    {!unlocked && (
+                      <span className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-slate-900 border border-slate-700">
+                        <Lock className="h-2 w-2 text-slate-400" />
+                      </span>
+                    )}
+                  </span>
+                  <span className="w-full truncate text-[9px] font-bold text-slate-200 leading-tight">
+                    {skin.name}
+                  </span>
+                  <span className={`font-mono-num text-[8px] leading-none ${unlocked ? 'text-emerald-400' : 'text-amber-400/90'}`}>
+                    {unlocked ? (selected ? 'ATIVA' : 'OK') : `NV.${skin.unlockLevel}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Map & Platform Toggles */}
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0F1625]/70 px-3 py-2.5">
+            <span className="text-xs font-semibold text-slate-300">Mapa:</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMapTheme('city');
+                  onMapThemeChange('city');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  mapTheme === 'city'
+                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Cidade
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMapTheme('classic');
+                  onMapThemeChange('classic');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  mapTheme === 'classic'
+                    ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                Clássico
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0F1625]/70 px-3 py-2.5">
+            <span className="text-xs font-semibold text-slate-300">Controles:</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPlatform('pc')}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  platform === 'pc'
+                    ? 'border-blue-500/60 bg-blue-500/20 text-blue-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Monitor className="h-3.5 w-3.5" />
+                PC
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlatform('mobile')}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  platform === 'mobile'
+                    ? 'border-blue-500/60 bg-blue-500/20 text-blue-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                Celular
+              </button>
+            </div>
           </div>
         </div>
 

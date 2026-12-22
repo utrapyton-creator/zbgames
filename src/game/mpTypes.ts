@@ -4,12 +4,14 @@ import type {
   HenchmanUpgradeStat,
   HudWeaponSlot,
   LootKind,
+  MapTheme,
   MatchStats,
   PlatformMode,
   SectorKind,
   WeaponId,
   WeaponUpgradeStat,
 } from './types';
+import type { PlayerSkinId } from './progression';
 
 export const MP_MAX_PLAYERS = 8;
 export const MP_DEFAULT_ROOM = 'GERAL';
@@ -48,6 +50,7 @@ export interface MpRemotePlayer {
   downed: boolean;
   respawnTimer: number;
   reviveProgress: number; // 0..1
+  skinId?: PlayerSkinId;
 }
 
 export interface MpSelfState {
@@ -106,6 +109,8 @@ export interface MpZombieSnap {
   armorRatio: number;
   explosive: boolean;
   isBoss: boolean;
+  bossName?: string;
+  bossCharging?: boolean;
 }
 
 export interface MpBarrelSnap {
@@ -252,6 +257,7 @@ export interface MpSnapshotPayload {
   toxicClouds: MpToxicCloudSnap[];
   airdrop: MpAirdropSnap | null;
   sectorKinds: Record<string, SectorKind>;
+  mapTheme?: MapTheme;
 }
 
 export interface MpRoomSummary {
@@ -259,6 +265,7 @@ export interface MpRoomSummary {
   playerCount: number;
   maxPlayers: number;
   wave: number;
+  mapTheme?: MapTheme;
 }
 
 export type MpSoundEvent =
@@ -305,7 +312,7 @@ export type MpActionPayload =
   | { kind: 'restartRoom' };
 
 export type MpClientMessage =
-  | { type: 'join'; name: string; roomCode: string }
+  | { type: 'join'; name: string; roomCode: string; skinId?: PlayerSkinId; mapTheme?: MapTheme }
   | { type: 'input'; moveX: number; moveY: number; angle: number; firing: boolean; justPressedFire: boolean }
   | { type: 'action'; action: MpActionPayload };
 

@@ -1,4 +1,4 @@
-import type { HighScores, PlatformMode } from './types';
+import type { HighScores, MapTheme, PlatformMode } from './types';
 
 const KEYS = {
   platform: 'sz25d_platform_pref',
@@ -6,7 +6,24 @@ const KEYS = {
   muted: 'sz25d_audio_muted',
   highScores: 'sz25d_high_scores',
   playerName: 'sz25d_mp_player_name',
+  mapTheme: 'sz25d_map_theme',
 };
+
+export function loadMapTheme(): MapTheme {
+  try {
+    return localStorage.getItem(KEYS.mapTheme) === 'classic' ? 'classic' : 'city';
+  } catch {
+    return 'city';
+  }
+}
+
+export function saveMapTheme(theme: MapTheme): void {
+  try {
+    localStorage.setItem(KEYS.mapTheme, theme);
+  } catch {
+    // Ignore
+  }
+}
 
 export function loadPlayerName(): string {
   try {

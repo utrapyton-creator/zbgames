@@ -13,6 +13,7 @@ import {
   Radio,
   Shield,
   ShoppingCart,
+  Skull,
   Smartphone,
   Users,
   Volume2,
@@ -280,6 +281,32 @@ export function HudOverlay({
                 <span className="font-sans font-semibold">{slot.shortName}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Active Wave Boss HP Bar (Mobile) */}
+        {hud.activeBoss && (
+          <div className="mx-auto w-full max-w-[340px] rounded-xl border border-red-500/60 bg-[#140708]/92 px-3 py-1.5 shadow-lg backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
+              <span className="flex items-center gap-1.5 text-red-300 truncate">
+                <Skull className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">{hud.activeBoss.name}</span>
+                {hud.activeBoss.charging && <span className="text-orange-400 shrink-0">· INVESTIDA!</span>}
+              </span>
+              <span className="font-mono-num text-white whitespace-nowrap">
+                {hud.activeBoss.hp}/{hud.activeBoss.maxHp}
+              </span>
+            </div>
+            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-900">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  hud.activeBoss.charging ? 'bg-orange-400' : 'bg-gradient-to-r from-red-600 to-amber-500'
+                }`}
+                style={{
+                  width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / Math.max(1, hud.activeBoss.maxHp)) * 100))}%`,
+                }}
+              />
+            </div>
           </div>
         )}
 
@@ -584,6 +611,36 @@ export function HudOverlay({
           </button>
         </div>
       </div>
+
+      {/* Active Wave Boss HP Bar (Desktop) */}
+      {hud.activeBoss && (
+        <div className="pointer-events-none mx-auto -mt-auto mb-auto pt-2 w-full max-w-md px-3">
+          <div className="rounded-xl border border-red-500/65 bg-[#140708]/92 px-4 py-2 shadow-2xl backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-3 text-xs font-bold tracking-wide">
+              <span className="flex items-center gap-2 text-red-200 truncate">
+                <Skull className="h-4 w-4 text-amber-400 shrink-0" />
+                <span className="font-display truncate">{hud.activeBoss.name}</span>
+                {hud.activeBoss.charging && (
+                  <span className="font-mono-num text-[10px] text-orange-300 shrink-0">INVESTIDA!</span>
+                )}
+              </span>
+              <span className="font-mono-num text-white whitespace-nowrap">
+                {hud.activeBoss.hp} / {hud.activeBoss.maxHp}
+              </span>
+            </div>
+            <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-900/95 border border-red-950">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  hud.activeBoss.charging ? 'bg-orange-400' : 'bg-gradient-to-r from-red-600 via-red-500 to-amber-500'
+                }`}
+                style={{
+                  width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / Math.max(1, hud.activeBoss.maxHp)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">

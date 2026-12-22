@@ -21,6 +21,7 @@ import type {
   MpSnapshotPayload,
 } from './mpTypes';
 import { GameRenderer } from './renderer';
+import { loadProgression, type PlayerSkinId } from './progression';
 import { saveHighScores } from './storage';
 import type {
   GamePhase,
@@ -28,12 +29,14 @@ import type {
   HenchmanUpgradeStat,
   HudSnapshot,
   LootItem,
+  MapTheme,
   Obstacle,
   PlatformMode,
   PlayerState,
   Projectile,
   SectorData,
   SectorKind,
+  SectorProp,
   Turret,
   WeaponId,
   WeaponUpgradeStat,
@@ -87,6 +90,9 @@ export class MultiplayerEngine {
   private latestSnap: MpSnapshotPayload | null = null;
   private localObstacles = new Map<string, SectorData>();
   private cachedObstacles: Obstacle[] = [];
+  private cachedProps: SectorProp[] = [];
+  private localSkinId: PlayerSkinId = loadProgression().selectedSkin;
+  private mapTheme: MapTheme = 'city';
   private activeSectorX = 0;
   private activeSectorY = 0;
   private activeSectorKey = '';
@@ -113,7 +119,8 @@ export class MultiplayerEngine {
     platformMode: PlatformMode,
     playerName: string,
     roomCode: string,
-    callbacks: MpEngineCallbacks
+    callbacks: MpEngineCallbacks,
+    initialMapTheme: MapTheme = 'city'
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -122,6 +129,7 @@ export class MultiplayerEngine {
     this.renderer = new GameRenderer();
     this.sound = sound;
     this.platformMode = platformMode;
+    this.mapTheme = initialMapTheme;
     this.playerName = playerName.trim().slice(0, 18);
     this.roomCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'GERAL';
     this.callbacks = callbacks;
@@ -240,7 +248,14 @@ export class MultiplayerEngine {
         this.hasConnectedOnce = true;
         this.initialAttempts = 0;
         this.clearConnectTimeout();
-        this.sendRaw({ type: 'join', name: this.playerName, roomCode: this.roomCode });
+        this.localSkinId = loadProgression().selectedSkin;
+        this.sendRaw({
+          type: 'join',
+          name: this.playerName,
+          roomCode: this.roomCode,
+          skinId: this.localSkinId,
+          mapTheme: this.mapTheme,
+        });
         this.emitSession();
       });
 
@@ -300,6 +315,12 @@ export class MultiplayerEngine {
         this.emitSession();
         break;
       case 'snapshot': {
+        if (msg.data.mapTheme && msg.data.mapTheme !== this.mapTheme) {
+          this.mapTheme = msg.data.mapTheme;
+          this.localObstacles.clear();
+          this.activeSectorKey = '';
+          this.ensureObstaclesAround(this.activeSectorX, this.activeSectorY);
+        }
         this.latestSnap = msg.data;
         const me = msg.data.players.find((p) => p.id === this.playerId);
         if (me) {
@@ -403,28 +424,38 @@ export class MultiplayerEngine {
         const sy = cy + dy;
         const key = getSectorKey(sx, sy);
         if (!this.localObstacles.has(key)) {
-          const gen = generateSector(sx, sy, (x, y, kind, amount, sk) => ({
-            id: 0,
-            x,
-            y,
-            kind,
-            amount,
-            sectorKey: sk,
-            bobOffset: 0,
-            age: 0,
-          }));
+          const gen = generateSector(
+            sx,
+            sy,
+            (x, y, kind, amount, sk) => ({
+              id: 0,
+              x,
+              y,
+              kind,
+              amount,
+              sectorKey: sk,
+              bobOffset: 0,
+              age: 0,
+            }),
+            this.mapTheme
+          );
           this.localObstacles.set(key, gen.sector);
         }
       }
     }
     const list: Obstacle[] = [];
+    const propList: SectorProp[] = [];
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const sec = this.localObstacles.get(getSectorKey(cx + dx, cy + dy));
-        if (sec) list.push(...sec.obstacles);
+        if (sec) {
+          list.push(...sec.obstacles);
+          if (sec.props) propList.push(...sec.props);
+        }
       }
     }
     this.cachedObstacles = list;
+    this.cachedProps = propList;
   }
 
   public startLoop(): void {
@@ -796,6 +827,8 @@ export class MultiplayerEngine {
         scoreReward: 0,
         moneyReward: 0,
         toxicOnDeath: false,
+        bossName: z.bossName,
+        bossChargeTimer: z.bossCharging ? 0.5 : 0,
       };
     });
 
@@ -874,9 +907,11 @@ export class MultiplayerEngine {
     this.renderer.render(this.ctx, this.width, this.height, {
       player: playerRender,
       localPlayerName: meRaw.downed ? `${meRaw.name} (CAIU)` : meRaw.name,
+      localSkinId: this.localSkinId,
       remotePlayers,
       obstacles: this.cachedObstacles,
       barrels: snap.barrels,
+      props: this.cachedProps,
       turrets,
       mines,
       henchmen,
@@ -900,6 +935,7 @@ export class MultiplayerEngine {
       cameraY: this.camY,
       time: this.elapsed,
       showLaser: this.phase === 'playing' && !meRaw.downed,
+      mapTheme: this.mapTheme,
     });
   }
 
@@ -975,6 +1011,17 @@ export class MultiplayerEngine {
             timeLeft: Math.ceil(snap.airdrop.life),
           }
         : null,
+      activeBoss: (() => {
+        const b = snap.zombies.find((z) => z.isBoss);
+        if (!b) return null;
+        return {
+          name: b.bossName ?? 'CHEFE',
+          hp: Math.max(0, Math.ceil(b.hp)),
+          maxHp: b.maxHp,
+          level: b.level,
+          charging: Boolean(b.bossCharging),
+        };
+      })(),
       activeWeapon: {
         id: activeDef.id,
         name: activeDef.name,
