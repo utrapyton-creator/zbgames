@@ -8,6 +8,13 @@ import {
   ZOMBIE_ARCHETYPES,
 } from './constants';
 import { castLaserRay } from './collision';
+import {
+  getPrisonObstacles,
+  isInsidePrisonSafezone,
+  isNearPrisonVendor,
+  PRISON_SAFEZONE,
+  PRISON_VENDOR,
+} from './mapGenerator';
 import type {
   Airdrop,
   EmpPulseFX,
@@ -1104,9 +1111,10 @@ export class GameRenderer {
       player.y < y + 4 &&
       player.y > y - extrude - 20;
 
+    const isPrisonStruct = style === 'prison_wall' || style === 'prison_tower';
     ctx.save();
     if (playerBehind) {
-      ctx.globalAlpha = 0.68;
+      ctx.globalAlpha = isPrisonStruct ? 0.84 : 0.68;
     }
 
     const topY = y - extrude;
@@ -1146,6 +1154,20 @@ export class GameRenderer {
         strokeColor = '#171A15';
         ribColor = 'rgba(0,0,0,0.28)';
         highlightColor = 'rgba(226, 232, 240, 0.08)';
+        break;
+      case 'prison_wall':
+        topColor = '#5E6772';
+        frontColor = '#3A414B';
+        strokeColor = '#181C22';
+        ribColor = 'rgba(15, 23, 42, 0.34)';
+        highlightColor = 'rgba(203, 213, 225, 0.16)';
+        break;
+      case 'prison_tower':
+        topColor = '#4B5563';
+        frontColor = '#2E3540';
+        strokeColor = '#111827';
+        ribColor = 'rgba(15, 23, 42, 0.42)';
+        highlightColor = 'rgba(52, 211, 153, 0.18)';
         break;
     }
 
@@ -1194,6 +1216,106 @@ export class GameRenderer {
           ctx.fillRect(x + 4, ry, w - 8, 2);
         }
       }
+    } else if (style === 'prison_wall') {
+      // Heavy precast reinforced concrete fortress wall with buttresses, security stripe & double razor wire
+      ctx.fillStyle = ribColor;
+      if (w >= h) {
+        for (let rx = x + 32; rx < x + w - 8; rx += 34) {
+          ctx.fillRect(rx, frontY + 2, 3, extrude - 4);
+        }
+        // Lower reinforced concrete plinth & mid horizontal tie-beam
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+        ctx.fillRect(x, frontY + extrude - 18, w, 18);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.fillRect(x, frontY + 12, w, 3);
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.45)';
+        ctx.fillRect(x, frontY + extrude - 8, w, 3);
+        // Parapet bevel border on top face
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, topY + 2, w - 4, h - 4);
+        // Double-row metallic barbed-wire coil along wall crest
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let wx = x + 4; wx < x + w - 4; wx += 9) {
+          const midY = topY + h * 0.5;
+          ctx.moveTo(wx, midY + 7);
+          ctx.lineTo(wx + 4.5, midY - 7);
+          ctx.lineTo(wx + 9, midY + 7);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 2, topY + h * 0.3);
+        ctx.lineTo(x + w - 2, topY + h * 0.3);
+        ctx.moveTo(x + 2, topY + h * 0.7);
+        ctx.lineTo(x + w - 2, topY + h * 0.7);
+        ctx.stroke();
+      } else {
+        // Vertical fortress wall ribs & horizontal concrete courses
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+        for (let ry = frontY + 18; ry < frontY + extrude - 6; ry += 18) {
+          ctx.fillRect(x, ry, w, 2);
+        }
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.45)';
+        ctx.fillRect(x + 2, frontY + extrude - 8, w - 4, 3);
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, topY + 2, w - 4, h - 4);
+        // Double-row metallic barbed-wire coil along vertical wall crest
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let wy = topY + 4; wy < topY + h - 4; wy += 9) {
+          const midX = x + w * 0.5;
+          ctx.moveTo(midX - 7, wy);
+          ctx.lineTo(midX + 7, wy + 4.5);
+          ctx.lineTo(midX - 7, wy + 9);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.3, topY + 2);
+        ctx.lineTo(x + w * 0.3, topY + h - 2);
+        ctx.moveTo(x + w * 0.7, topY + 2);
+        ctx.lineTo(x + w * 0.7, topY + h - 2);
+        ctx.stroke();
+      }
+    } else if (style === 'prison_tower') {
+      // Tall reinforced concrete guard watchtower with steel catwalk & amber observation deck
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+      ctx.fillRect(x + 8, frontY + 24, w - 16, extrude - 28);
+      // Horizontal steel catwalk collar under guard cabin
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(x - 2, frontY + 18, w + 4, 4);
+      // Horizontal observation cabin windows (lit warm amber inside)
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + 4, frontY + 4, w - 8, 13);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.75)';
+      ctx.fillRect(x + 7, frontY + 6, 14, 9);
+      ctx.fillRect(x + 27, frontY + 6, 14, 9);
+      ctx.fillRect(x + 47, frontY + 6, 14, 9);
+      // Emerald perimeter stripe near tower base
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.5)';
+      ctx.fillRect(x + 2, frontY + extrude - 8, w - 4, 3);
+      // Roof railing trim & recessed hatch
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.65)';
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(x + 3, topY + 3, w - 6, h - 6);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(x + 14, topY + 14, w - 28, h - 28);
+      // Emerald roof safety beacon
+      ctx.fillStyle = '#10B981';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.5, topY + h * 0.5, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(209, 250, 229, 0.9)';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.5, topY + h * 0.5, 3, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.fillStyle = 'rgba(255,255,255,0.05)';
       ctx.fillRect(x + 4, topY + 4, w - 8, h - 8);
@@ -1210,6 +1332,574 @@ export class GameRenderer {
     ctx.lineWidth = 1.2;
     ctx.strokeRect(x, topY, w, h);
     ctx.strokeRect(x, frontY, w, extrude);
+
+    ctx.restore();
+  }
+
+  private drawPrisonGround(ctx: CanvasRenderingContext2D, time: number): void {
+    const p = PRISON_SAFEZONE;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 3.4);
+    ctx.save();
+
+    // Outer concrete apron border
+    ctx.fillStyle = '#252B33';
+    ctx.fillRect(p.x - 10, p.y - 10, p.w + 20, p.h + 20);
+
+    // Main reinforced concrete courtyard floor
+    ctx.fillStyle = '#363D46';
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+
+    // Subtle concrete slab grid seams
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let gx = p.x + 96; gx < p.x + p.w; gx += 96) {
+      ctx.moveTo(gx, p.y);
+      ctx.lineTo(gx, p.y + p.h);
+    }
+    for (let gy = p.y + 96; gy < p.y + p.h; gy += 96) {
+      ctx.moveTo(p.x, gy);
+      ctx.lineTo(p.x + p.w, gy);
+    }
+    ctx.stroke();
+
+    // Interior emerald safezone floor rim
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.26 + pulse * 0.16})`;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(p.x + p.wallThick + 6, p.y + p.wallThick + 6, p.w - (p.wallThick + 6) * 2, p.h - (p.wallThick + 6) * 2);
+
+    // Walkable concrete lanes leading from West and South gates toward center
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
+    ctx.fillRect(p.x + p.wallThick, -62, p.cx - (p.x + p.wallThick), 124);
+    ctx.fillRect(p.southGateX1 + 6, 40, p.gateWidth - 12, p.y + p.h - p.wallThick - 40);
+
+    // Subtle painted exercise-yard rectangle in the south-west quadrant
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.12)';
+    ctx.lineWidth = 3;
+    const yardW = 680;
+    const yardH = 480;
+    const yardY = p.cy + 260;
+    ctx.strokeRect(p.x + 180, yardY, yardW, yardH);
+    ctx.beginPath();
+    ctx.arc(p.x + 180 + yardW * 0.5, yardY + yardH * 0.5, 86, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Dashed amber walkway trail leading from center emblem straight to the SE Armory Vendor
+    const v = PRISON_VENDOR;
+    ctx.save();
+    ctx.strokeStyle = `rgba(251, 191, 36, ${0.28 + pulse * 0.16})`;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([16, 12]);
+    ctx.lineDashOffset = -time * 26;
+    ctx.beginPath();
+    ctx.moveTo(p.cx + 96, p.cy + 108);
+    ctx.lineTo(v.interactX - 180, v.interactY - 60);
+    ctx.lineTo(v.interactX - 40, v.interactY - 24);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '800 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = `rgba(253, 224, 71, ${0.52 + pulse * 0.24})`;
+    ctx.fillText('ARSENAL ↘', p.cx + 260, p.cy + 206);
+    ctx.fillText('LOJA DE ARMAS ↘', v.interactX - 240, v.interactY - 110);
+    ctx.restore();
+
+    // Two grand North Cell Blocks (8 cells each wing: C-01..C-16)
+    const drawCellWing = (startX: number, labelStart: number) => {
+      const cellW = 108;
+      const cellH = 140;
+      const cellsPerWing = 8;
+      const topY = p.y + p.wallThick + 4;
+      for (let i = 0; i < cellsPerWing; i++) {
+        const cx = startX + i * cellW;
+        // Darker cell interior tile
+        ctx.fillStyle = i % 2 === 0 ? '#272E36' : '#2C343D';
+        ctx.fillRect(cx, topY, cellW, cellH);
+
+        // Cell cot / bunk bed
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(cx + 12, topY + 16, 32, 62);
+        ctx.fillStyle = '#1E3A5F';
+        ctx.fillRect(cx + 14, topY + 30, 28, 46);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(cx + 16, topY + 18, 24, 11);
+
+        // Stainless sink / bench
+        ctx.fillStyle = '#64748B';
+        ctx.fillRect(cx + cellW - 28, topY + 18, 16, 22);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(cx + cellW - 24, topY + 22, 8, 10);
+
+        // Painted cell number on floor
+        const num = labelStart + i;
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.36)';
+        ctx.fillText(`C-${num < 10 ? `0${num}` : num}`, cx + cellW * 0.5, topY + 108);
+
+        // Thick side divider walls
+        ctx.fillStyle = '#4B5563';
+        ctx.fillRect(cx, topY, 4, cellH);
+        ctx.fillRect(cx + cellW - 4, topY, 4, cellH);
+
+        // Painted iron-bar cell threshold along south side (open gap in middle)
+        ctx.fillStyle = '#94A3B8';
+        for (let bx = cx + 6; bx < cx + cellW - 6; bx += 10) {
+          if (bx > cx + 40 && bx < cx + 68) continue;
+          ctx.fillRect(bx, topY + cellH - 4, 3, 6);
+        }
+      }
+      // Yellow walkway stripe in front of cell block
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.24)';
+      ctx.fillRect(startX, topY + cellH + 10, cellW * cellsPerWing, 4);
+    };
+
+    drawCellWing(p.x + p.wallThick + 68, 1);
+    drawCellWing(p.x + p.w - p.wallThick - 68 - 108 * 8, 9);
+
+    // Center courtyard Safezone emblem & label
+    const emblemY = p.cy + 40;
+    ctx.strokeStyle = `rgba(52, 211, 153, ${0.42 + pulse * 0.2})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(p.cx, emblemY, 92, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.arc(p.cx, emblemY, 110, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.12)';
+    ctx.beginPath();
+    ctx.arc(p.cx, emblemY, 88, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp shield cross inside emblem
+    ctx.fillStyle = 'rgba(110, 231, 183, 0.42)';
+    ctx.fillRect(p.cx - 6, emblemY - 26, 12, 38);
+    ctx.fillRect(p.cx - 19, emblemY - 13, 38, 12);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 22px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(167, 243, 208, 0.76)';
+    ctx.fillText('PRISÃO', p.cx, emblemY - 50);
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.8)';
+    ctx.fillText('ZONA SEGURA', p.cx, emblemY + 34);
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.48)';
+    ctx.fillText('ZUMBIS BLOQUEADOS', p.cx, emblemY + 52);
+
+    // Hazard yellow caution bars at West & South gates
+    const drawHazardStrip = (hx: number, hy: number, hw: number, hh: number) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(hx, hy, hw, hh);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+      ctx.fillRect(hx, hy, hw, hh);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      const step = 14;
+      for (let d = -Math.max(hw, hh); d < hw + hh; d += step) {
+        ctx.beginPath();
+        ctx.moveTo(hx + d, hy);
+        ctx.lineTo(hx + d + 7, hy);
+        ctx.lineTo(hx + d - hh + 7, hy + hh);
+        ctx.lineTo(hx + d - hh, hy + hh);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+    drawHazardStrip(p.x - 10, p.westGateY1, p.wallThick + 20, p.gateWidth);
+    drawHazardStrip(p.southGateX1, p.y + p.h - p.wallThick - 10, p.gateWidth, p.wallThick + 20);
+
+    // Glowing animated anti-zombie laser barriers across both gates
+    const gateAlpha = 0.55 + pulse * 0.32;
+    // West gate barrier
+    const wgX = p.x + p.wallThick * 0.5;
+    const wgGlow = ctx.createLinearGradient(wgX - 24, 0, wgX + 24, 0);
+    wgGlow.addColorStop(0, 'rgba(16, 185, 129, 0)');
+    wgGlow.addColorStop(0.5, `rgba(52, 211, 153, ${gateAlpha * 0.52})`);
+    wgGlow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    ctx.fillStyle = wgGlow;
+    ctx.fillRect(wgX - 24, p.westGateY1, 48, p.gateWidth);
+    ctx.strokeStyle = `rgba(110, 231, 183, ${gateAlpha})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(wgX, p.westGateY1);
+    ctx.lineTo(wgX, p.westGateY2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${gateAlpha * 0.7})`;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 28;
+    ctx.beginPath();
+    ctx.moveTo(wgX, p.westGateY1);
+    ctx.lineTo(wgX, p.westGateY2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // South gate barrier
+    const sgY = p.y + p.h - p.wallThick * 0.5;
+    const sgGlow = ctx.createLinearGradient(0, sgY - 24, 0, sgY + 24);
+    sgGlow.addColorStop(0, 'rgba(16, 185, 129, 0)');
+    sgGlow.addColorStop(0.5, `rgba(52, 211, 153, ${gateAlpha * 0.52})`);
+    sgGlow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    ctx.fillStyle = sgGlow;
+    ctx.fillRect(p.southGateX1, sgY - 24, p.gateWidth, 48);
+    ctx.strokeStyle = `rgba(110, 231, 183, ${gateAlpha})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(p.southGateX1, sgY);
+    ctx.lineTo(p.southGateX2, sgY);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${gateAlpha * 0.7})`;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 28;
+    ctx.beginPath();
+    ctx.moveTo(p.southGateX1, sgY);
+    ctx.lineTo(p.southGateX2, sgY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Steel gate pillar caps
+    ctx.fillStyle = '#0F172A';
+    const pillars = [
+      { x: wgX, y: p.westGateY1 },
+      { x: wgX, y: p.westGateY2 },
+      { x: p.southGateX1, y: sgY },
+      { x: p.southGateX2, y: sgY },
+    ];
+    for (const pl of pillars) {
+      ctx.fillStyle = '#1E293B';
+      ctx.beginPath();
+      ctx.arc(pl.x, pl.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(52, 211, 153, ${0.7 + pulse * 0.3})`;
+      ctx.beginPath();
+      ctx.arc(pl.x, pl.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawPrisonFloodlights(ctx: CanvasRenderingContext2D, time: number): void {
+    const p = PRISON_SAFEZONE;
+    const pulse = 0.92 + 0.08 * Math.sin(time * 2.6);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+
+    // Central courtyard illumination so the entire 4x giant prison stays readable through the night veil
+    const centerLight = ctx.createRadialGradient(p.cx, p.cy + 16, 120, p.cx, p.cy + 16, 1220);
+    centerLight.addColorStop(0, `rgba(110, 231, 183, ${0.26 * pulse})`);
+    centerLight.addColorStop(0.55, `rgba(52, 211, 153, ${0.13 * pulse})`);
+    centerLight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = centerLight;
+    ctx.beginPath();
+    ctx.arc(p.cx, p.cy + 16, 1220, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4 watchtower corner floodlight pools
+    const corners = [
+      { x: p.x + 14, y: p.y + 14 },
+      { x: p.x + p.w - 14, y: p.y + 14 },
+      { x: p.x + 14, y: p.y + p.h - 14 },
+      { x: p.x + p.w - 14, y: p.y + p.h - 14 },
+    ];
+    for (const c of corners) {
+      const g = ctx.createRadialGradient(c.x, c.y, 20, c.x, c.y, 420);
+      g.addColorStop(0, `rgba(253, 230, 138, ${0.36 * pulse})`);
+      g.addColorStop(0.45, `rgba(251, 191, 36, ${0.14 * pulse})`);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 420, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Warm glowing spotlight over the South-East Weapon Vendor booth
+    const v = PRISON_VENDOR;
+    const vendorGlow = ctx.createRadialGradient(v.npcX, v.interactY + 40, 18, v.npcX, v.interactY + 40, 320);
+    vendorGlow.addColorStop(0, `rgba(253, 224, 71, ${0.42 * pulse})`);
+    vendorGlow.addColorStop(0.45, `rgba(245, 158, 11, ${0.2 * pulse})`);
+    vendorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = vendorGlow;
+    ctx.beginPath();
+    ctx.arc(v.npcX, v.interactY + 40, 320, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawPrisonVendorBooth(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    playerX: number,
+    playerY: number,
+    mapTheme: MapTheme
+  ): void {
+    const v = PRISON_VENDOR;
+    const c = v.counter;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 3.8);
+    const near = isNearPrisonVendor(playerX, playerY, mapTheme);
+
+    ctx.save();
+
+    // Floor bay shadow + reinforced dark gunmetal floor apron
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(v.boothX + 8, v.boothY + 8, v.boothW, v.boothH);
+    ctx.fillStyle = '#181E27';
+    ctx.fillRect(v.boothX, v.boothY, v.boothW, v.boothH);
+
+    // Subtle diamond-plate steel floor grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = v.boothX + 26; x < v.boothX + v.boothW; x += 26) {
+      ctx.moveTo(x, v.boothY);
+      ctx.lineTo(x, v.boothY + v.boothH);
+    }
+    for (let y = v.boothY + 26; y < v.boothY + v.boothH; y += 26) {
+      ctx.moveTo(v.boothX, y);
+      ctx.lineTo(v.boothX + v.boothW, y);
+    }
+    ctx.stroke();
+
+    // Glowing amber perimeter frame + corner bolts
+    ctx.strokeStyle = near ? `rgba(253, 224, 71, ${0.85 + pulse * 0.15})` : `rgba(245, 158, 11, ${0.46 + pulse * 0.2})`;
+    ctx.lineWidth = near ? 3.5 : 2.5;
+    ctx.strokeRect(v.boothX + 2, v.boothY + 2, v.boothW - 4, v.boothH - 4);
+    const bolts = [
+      [v.boothX + 10, v.boothY + 10],
+      [v.boothX + v.boothW - 10, v.boothY + 10],
+      [v.boothX + 10, v.boothY + v.boothH - 10],
+      [v.boothX + v.boothW - 10, v.boothY + v.boothH - 10],
+    ];
+    for (const [bx, by] of bolts) {
+      ctx.fillStyle = '#FBBF24';
+      ctx.beginPath();
+      ctx.arc(bx, by, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Pulsing interaction pad in front of the counter
+    const padAlpha = near ? 0.3 + pulse * 0.2 : 0.12 + pulse * 0.08;
+    ctx.fillStyle = `rgba(251, 191, 36, ${padAlpha})`;
+    ctx.beginPath();
+    ctx.roundRect(c.x + 10, v.boothY + 14, c.w - 20, 62, 10);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(253, 224, 71, ${near ? 0.92 : 0.44})`;
+    ctx.lineWidth = near ? 2.5 : 1.5;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 18;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Floor label on welcome pad
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = near ? '#FEF08A' : 'rgba(253, 224, 71, 0.72)';
+    ctx.fillText(near ? 'LOJA PRONTA · [E]' : 'ATENDIMENTO', c.x + c.w * 0.5, v.boothY + 45);
+
+    // Side tactical supply crates & oil drum props flanking the booth
+    ctx.fillStyle = '#3F4A2E';
+    ctx.fillRect(v.boothX + 12, v.boothY + 102, 34, 48);
+    ctx.strokeStyle = '#6B7C4B';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(v.boothX + 12, v.boothY + 102, 34, 48);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(v.boothX + 18, v.boothY + 122, 22, 5);
+
+    ctx.fillStyle = '#2E3A46';
+    ctx.fillRect(v.boothX + v.boothW - 48, v.boothY + 106, 36, 44);
+    ctx.strokeStyle = '#64748B';
+    ctx.strokeRect(v.boothX + v.boothW - 48, v.boothY + 106, 36, 44);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(v.boothX + v.boothW - 40, v.boothY + 125, 20, 4);
+
+    // Back armory weapon rack wall
+    const rackX = v.boothX + 20;
+    const rackY = v.boothY + v.boothH - 36;
+    const rackW = v.boothW - 40;
+    ctx.fillStyle = '#2A3340';
+    ctx.fillRect(rackX, rackY, rackW, 24);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(rackX, rackY, rackW, 24);
+    // Miniature weapon silhouettes mounted along back rack
+    ctx.fillStyle = '#94A3B8';
+    const gunSpots = [rackX + 22, rackX + 86, rackX + 150, rackX + 214];
+    for (let i = 0; i < gunSpots.length; i++) {
+      const gx = gunSpots[i];
+      ctx.fillRect(gx, rackY + 10, 44 - (i % 2) * 8, 4);
+      ctx.fillRect(gx + 6, rackY + 14, 7, 6);
+      ctx.fillStyle = i % 2 === 0 ? '#D97706' : '#64748B';
+      ctx.fillRect(gx + 16, rackY + 8, 12, 3);
+      ctx.fillStyle = '#94A3B8';
+    }
+
+    // Animated Arms Dealer NPC behind the counter
+    const bob = Math.sin(time * 2.8) * 1.4;
+    const lookAngle =
+      Math.hypot(playerX - v.npcX, playerY - v.npcY) < 320
+        ? Math.atan2(playerY - v.npcY, playerX - v.npcX)
+        : -Math.PI * 0.5;
+    ctx.save();
+    ctx.translate(v.npcX, v.npcY + bob);
+    // Shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 16, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Shoulders / olive tactical vest
+    ctx.rotate(lookAngle);
+    ctx.fillStyle = '#365314';
+    ctx.beginPath();
+    ctx.ellipse(-2, 0, 12, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -12);
+    ctx.lineTo(4, -12);
+    ctx.moveTo(-6, 12);
+    ctx.lineTo(4, 12);
+    ctx.stroke();
+    // Arms resting toward counter
+    ctx.fillStyle = '#D6A583';
+    ctx.beginPath();
+    ctx.arc(9, -11, 5, 0, Math.PI * 2);
+    ctx.arc(9, 11, 5, 0, Math.PI * 2);
+    ctx.fill();
+    // Head + dark cap with amber visor brim
+    ctx.fillStyle = '#D6A583';
+    ctx.beginPath();
+    ctx.arc(1, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(-1, 0, 10, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.fill();
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(5, -6, 6, 12);
+    ctx.restore();
+
+    // Dealer name badge behind head
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FDE68A';
+    ctx.fillText('ARMEIRO', v.npcX, v.npcY + 26);
+
+    // Solid Gunmetal Armory Counter with glass weapon showcase bays
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fillRect(c.x + 5, c.y + 6, c.w, c.h);
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(c.x, c.y, c.w, c.h);
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(c.x, c.y, c.w, c.h);
+
+    // Front brass/amber armored trim bar
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(c.x + 2, c.y + 2, c.w - 4, 5);
+
+    // 3 illuminated glass display cases inside the counter top
+    const caseW = 60;
+    const caseY = c.y + 11;
+    const caseH = 26;
+    const cases = [
+      { x: c.x + 12, accent: '#38BDF8', label: 'ARMAS' },
+      { x: c.x + 81, accent: '#FBBF24', label: 'MUNI' },
+      { x: c.x + 150, accent: '#4ADE80', label: 'TÁTICO' },
+    ];
+    for (const cs of cases) {
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(cs.x, caseY, caseW, caseH);
+      ctx.strokeStyle = cs.accent;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cs.x, caseY, caseW, caseH);
+      ctx.globalAlpha = 1;
+      // Display sheen & item icons
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(cs.x + 2, caseY + 2, caseW - 4, 8);
+      if (cs.label === 'ARMAS') {
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(cs.x + 10, caseY + 11, 36, 4);
+        ctx.fillRect(cs.x + 16, caseY + 15, 6, 6);
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(cs.x + 28, caseY + 15, 10, 4);
+      } else if (cs.label === 'MUNI') {
+        ctx.fillStyle = '#FBBF24';
+        ctx.fillRect(cs.x + 10, caseY + 10, 12, 10);
+        ctx.fillStyle = '#EF4444';
+        ctx.fillRect(cs.x + 26, caseY + 10, 10, 10);
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(cs.x + 40, caseY + 10, 10, 10);
+      } else {
+        ctx.fillStyle = '#4ADE80';
+        ctx.fillRect(cs.x + 14, caseY + 9, 14, 12);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(cs.x + 19, caseY + 11, 4, 8);
+        ctx.fillRect(cs.x + 17, caseY + 13, 8, 4);
+        ctx.fillStyle = '#94A3B8';
+        ctx.beginPath();
+        ctx.arc(cs.x + 42, caseY + 15, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Overhead striped tactical awning over the back half of the booth
+    const awnX = v.boothX + 8;
+    const awnY = v.boothY + v.boothH - 22;
+    const awnW = v.boothW - 16;
+    const awnH = 22;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(awnX, awnY, awnW, awnH, 4);
+    ctx.clip();
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(awnX, awnY, awnW, awnH);
+    ctx.fillStyle = '#D97706';
+    for (let sx = awnX - 18; sx < awnX + awnW + 18; sx += 28) {
+      ctx.beginPath();
+      ctx.moveTo(sx, awnY);
+      ctx.lineTo(sx + 12, awnY);
+      ctx.lineTo(sx + 2, awnY + awnH);
+      ctx.lineTo(sx - 10, awnY + awnH);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Glowing overhead neon sign plaque
+    const signW = 196;
+    const signH = 28;
+    const signX = v.npcX - signW * 0.5;
+    const signY = c.y - 44 + (near ? Math.sin(time * 5) * 2 : 0);
+    ctx.fillStyle = 'rgba(11, 16, 27, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(signX, signY, signW, signH, 7);
+    ctx.fill();
+    ctx.strokeStyle = near ? '#FEF08A' : '#F59E0B';
+    ctx.lineWidth = near ? 2.2 : 1.6;
+    ctx.stroke();
+    ctx.font = '800 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = near ? '#FEF08A' : '#FBBF24';
+    ctx.fillText(near ? '[E] ABRIR ARSENAL' : '★ ARSENAL · LOJA ★', v.npcX, signY + signH * 0.5);
 
     ctx.restore();
   }
@@ -1250,6 +1940,11 @@ export class GameRenderer {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
       ctx.fillRect(x - 2, y + h - 2, w + 6, 5);
       ctx.restore();
+      return;
+    }
+    if (obs.style === 'prison_wall' || obs.style === 'prison_tower') {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+      ctx.fillRect(x + 14, y + 16, w + 4, h + 4);
       return;
     }
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
@@ -2509,11 +3204,39 @@ export class GameRenderer {
       }
     }
 
+    // Large Prison Safezone courtyard, cell blocks & glowing anti-zombie gates (city map only)
+    const prisonVisible =
+      !isClassic &&
+      PRISON_SAFEZONE.x + PRISON_SAFEZONE.w > viewLeft - 80 &&
+      PRISON_SAFEZONE.x < viewRight + 80 &&
+      PRISON_SAFEZONE.y + PRISON_SAFEZONE.h > viewTop - 80 &&
+      PRISON_SAFEZONE.y < viewBottom + 80;
+    if (prisonVisible) {
+      this.drawPrisonGround(ctx, time);
+      this.drawPrisonVendorBooth(ctx, time, player.x, player.y, mapTheme);
+    }
+
     // Ground shadows + enterable house interiors (drawn BEFORE loot & entities so you walk inside!)
-    const pad = 160;
-    const visObstacles = obstacles.filter(
-      (o) => o.x + o.w > viewLeft - pad && o.x < viewRight + pad && o.y + o.h > viewTop - pad && o.y < viewBottom + pad
+    const pad = 200;
+    const baseVisObstacles = obstacles.filter(
+      (o) =>
+        o.style !== 'prison_wall' &&
+        o.style !== 'prison_tower' &&
+        o.x + o.w > viewLeft - pad &&
+        o.x < viewRight + pad &&
+        o.y + o.h > viewTop - pad &&
+        o.y < viewBottom + pad
     );
+    const prisonObs = prisonVisible
+      ? getPrisonObstacles(mapTheme).filter(
+          (o) =>
+            o.x + o.w > viewLeft - pad &&
+            o.x < viewRight + pad &&
+            o.y + o.h > viewTop - pad &&
+            o.y < viewBottom + pad
+        )
+      : [];
+    const visObstacles = prisonObs.length > 0 ? [...baseVisObstacles, ...prisonObs] : baseVisObstacles;
     for (const obs of visObstacles) {
       this.drawObstacleShadow(ctx, obs, player);
     }
@@ -2588,10 +3311,27 @@ export class GameRenderer {
         draw: () => this.drawRemotePlayer(ctx, rp, time),
       });
     }
+    const playerInSafezone = !isClassic && isInsidePrisonSafezone(player.x, player.y, mapTheme, -2);
     drawList.push({
       sortY: player.y + player.radius * 0.5,
       draw: () => {
-        this.drawPlayer(ctx, player, visObstacles, visZombies, showLaser, localSkinId);
+        if (playerInSafezone) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.arc(player.x, player.y, player.radius + 9, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '700 8px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = 'rgba(167, 243, 208, 0.9)';
+          ctx.fillText('ARMA TRAVADA', player.x, player.y + player.radius + 18);
+          ctx.restore();
+        }
+        this.drawPlayer(ctx, player, visObstacles, visZombies, showLaser && !playerInSafezone, localSkinId);
         if (localPlayerName) {
           this.drawNameTag(ctx, player.x, player.y - player.radius - 20, localPlayerName, '#38BDF8');
         }
@@ -2715,45 +3455,61 @@ export class GameRenderer {
     // Warm golden streetlamp light pools shining through the night veil
     ctx.save();
     ctx.translate(Math.round(-viewLeft), Math.round(-viewTop));
-    for (const p of visProps) {
-      if (p.kind === 'lamp') {
-        this.drawLampLightPool(ctx, p, time);
+    if (prisonVisible) {
+      this.drawPrisonFloodlights(ctx, time);
+    }
+    if (!playerInSafezone) {
+      for (const p of visProps) {
+        if (p.kind === 'lamp') {
+          this.drawLampLightPool(ctx, p, time);
+        }
       }
     }
     ctx.restore();
 
-    // Subtle readability pass outside spotlight
+    // Subtle readability pass outside spotlight (only when outside the Prison blackout)
     ctx.save();
     ctx.translate(Math.round(-viewLeft), Math.round(-viewTop));
     for (const item of visLoot) {
+      if (playerInSafezone && !isInsidePrisonSafezone(item.x, item.y, mapTheme, 0)) continue;
       if (Math.hypot(item.x - player.x, item.y - player.y) > 220) {
         this.drawLoot(ctx, item, time, 0.34);
       }
     }
-    for (const b of visBarrels) {
-      if (Math.hypot(b.x - player.x, b.y - player.y) > 250) {
-        ctx.save();
-        ctx.globalAlpha = 0.35;
-        this.drawBarrel(ctx, b, time);
-        ctx.restore();
+    if (!playerInSafezone) {
+      for (const b of visBarrels) {
+        if (Math.hypot(b.x - player.x, b.y - player.y) > 250) {
+          ctx.save();
+          ctx.globalAlpha = 0.35;
+          this.drawBarrel(ctx, b, time);
+          ctx.restore();
+        }
       }
     }
     for (const h of henchmen) {
+      if (playerInSafezone && !isInsidePrisonSafezone(h.x, h.y, mapTheme, 0)) continue;
       if (Math.hypot(h.x - player.x, h.y - player.y) > 220) {
         this.drawHenchman(ctx, h, 0.55);
       }
     }
-    for (const z of visZombies) {
-      if (Math.hypot(z.x - player.x, z.y - player.y) > 260) {
-        this.drawZombie(ctx, z, time, 0.22);
+    if (!playerInSafezone) {
+      for (const z of visZombies) {
+        if (Math.hypot(z.x - player.x, z.y - player.y) > 260) {
+          this.drawZombie(ctx, z, time, 0.22);
+        }
       }
     }
     for (const rp of remotePlayers) {
+      if (playerInSafezone && !isInsidePrisonSafezone(rp.x, rp.y, mapTheme, 0)) continue;
       if (Math.hypot(rp.x - player.x, rp.y - player.y) > 220) {
         this.drawRemotePlayer(ctx, rp, time, rp.downed ? 0.92 : 0.78);
       }
     }
-    if (airdrop && Math.hypot(airdrop.x - player.x, airdrop.y - player.y) > 220) {
+    if (
+      airdrop &&
+      (!playerInSafezone || isInsidePrisonSafezone(airdrop.x, airdrop.y, mapTheme, 0)) &&
+      Math.hypot(airdrop.x - player.x, airdrop.y - player.y) > 220
+    ) {
       ctx.save();
       ctx.globalAlpha = 0.72;
       this.drawAirdrop(ctx, airdrop, time);
@@ -2761,10 +3517,39 @@ export class GameRenderer {
     }
     ctx.restore();
 
+    // Pitch-black exterior blackout when player is inside the Prison Safezone
+    if (playerInSafezone) {
+      const p = PRISON_SAFEZONE;
+      const inLeft = p.x - 10;
+      const inRight = p.x + p.w + 10;
+      const inBottom = p.y + p.h + 10;
+      const towerTop = p.y - 10 - p.towerExtrude;
+      const wallTop = p.y - p.wallExtrude - 10;
+      const nwRight = p.x - 10 + p.towerSize;
+      const neLeft = p.x + p.w + 10 - p.towerSize;
+      ctx.save();
+      ctx.translate(Math.round(-viewLeft), Math.round(-viewTop));
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.rect(viewLeft - 24, viewTop - 24, width + 48, height + 48);
+      ctx.moveTo(inLeft, towerTop);
+      ctx.lineTo(nwRight, towerTop);
+      ctx.lineTo(nwRight, wallTop);
+      ctx.lineTo(neLeft, wallTop);
+      ctx.lineTo(neLeft, towerTop);
+      ctx.lineTo(inRight, towerTop);
+      ctx.lineTo(inRight, inBottom);
+      ctx.lineTo(inLeft, inBottom);
+      ctx.closePath();
+      ctx.fill('evenodd');
+      ctx.restore();
+    }
+
     // Off-screen directional edge arrows (non-intrusive tactical navigation)
     if (showLaser) {
       // 0. Remote teammate directional arrows (color-coded, urgent red if downed)
       for (const rp of remotePlayers) {
+        if (playerInSafezone && !isInsidePrisonSafezone(rp.x, rp.y, mapTheme, 0)) continue;
         this.drawEdgeArrow(
           ctx,
           width,
@@ -2778,17 +3563,45 @@ export class GameRenderer {
         );
       }
 
-      // 1. Active Airdrop arrow (amber/gold)
-      if (airdrop) {
+      // 0.5 Prison Safezone guide arrow (emerald when outside) & Weapon Vendor guide arrow (amber when inside)
+      if (!isClassic && !isInsidePrisonSafezone(player.x, player.y, mapTheme, 0)) {
+        this.drawEdgeArrow(
+          ctx,
+          width,
+          height,
+          cameraX,
+          cameraY,
+          PRISON_SAFEZONE.cx,
+          PRISON_SAFEZONE.cy,
+          '#34D399',
+          'PRISÃO'
+        );
+      } else if (playerInSafezone && !isNearPrisonVendor(player.x, player.y, mapTheme, 80)) {
+        this.drawEdgeArrow(
+          ctx,
+          width,
+          height,
+          cameraX,
+          cameraY,
+          PRISON_VENDOR.interactX,
+          PRISON_VENDOR.interactY,
+          '#FBBF24',
+          'LOJA'
+        );
+      }
+
+      // 1. Active Airdrop arrow (amber/gold) — hidden during prison blackout
+      if (airdrop && !playerInSafezone) {
         this.drawEdgeArrow(ctx, width, height, cameraX, cameraY, airdrop.x, airdrop.y, '#FBBF24', 'DROP');
       }
 
-      // 2. Nearest +HP crate when player HP is low (<= 45%)
+      // 2. Nearest +HP crate when player HP is low (<= 45%) — only inside prison if inside blackout
       if (player.hp / Math.max(1, player.maxHp) <= 0.45) {
         let bestHp: LootItem | null = null;
         let bestDist = Infinity;
         for (const item of loot) {
           if (item.kind !== 'hp') continue;
+          if (playerInSafezone && !isInsidePrisonSafezone(item.x, item.y, mapTheme, 0)) continue;
           const d = Math.hypot(item.x - player.x, item.y - player.y);
           if (d < bestDist) {
             bestDist = d;
@@ -2800,8 +3613,8 @@ export class GameRenderer {
         }
       }
 
-      // 3. Arrows toward last remaining zombies of the wave (when <= 6 remain)
-      if (waveRemaining <= 6 && zombies.length > 0) {
+      // 3. Arrows toward last remaining zombies of the wave (when <= 6 remain) — hidden during prison blackout
+      if (!playerInSafezone && waveRemaining <= 6 && zombies.length > 0) {
         const sorted = [...zombies]
           .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y))
           .slice(0, 4);

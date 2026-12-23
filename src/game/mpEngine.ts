@@ -10,7 +10,13 @@ import {
   WEAPON_DEFS,
 } from './constants';
 import { InputController } from './input';
-import { generateSector, getSectorKey, worldToSector } from './mapGenerator';
+import {
+  generateSector,
+  getSectorKey,
+  isInsidePrisonSafezone,
+  isNearPrisonVendor,
+  worldToSector,
+} from './mapGenerator';
 import { getMpUnavailableMessage, getMpWebSocketUrl } from './mpConfig';
 import type {
   MpActionPayload,
@@ -160,7 +166,23 @@ export class MultiplayerEngine {
       this.callbacks.onCloseModals();
       return;
     }
-    if (code === 'KeyB') {
+    if (code === 'KeyB' || (code === 'KeyE' && this.mapTheme === 'city')) {
+      const me = this.latestSnap?.players.find((pl) => pl.id === this.playerId);
+      if (
+        this.mapTheme === 'city' &&
+        this.phase === 'playing' &&
+        (!me || !isNearPrisonVendor(me.x, me.y, this.mapTheme))
+      ) {
+        if (code === 'KeyB') {
+          this.lastToast = {
+            label: 'LOJA DISPONÍVEL APENAS NO VENDEDOR DA PRISÃO',
+            color: '#FBBF24',
+            token: this.toastToken++,
+          };
+          this.callbacks.onToast('LOJA DISPONÍVEL APENAS NO VENDEDOR DA PRISÃO', '#FBBF24');
+        }
+        return;
+      }
       this.callbacks.onToggleShop();
       return;
     }
@@ -757,17 +779,19 @@ export class MultiplayerEngine {
       const worldMouseY = this.camY - this.height * 0.5 + this.input.state.mouseScreenY;
       return Math.atan2(worldMouseY - me.y, worldMouseX - me.x);
     }
-    const zombies = this.latestSnap?.zombies || [];
-    let best: { x: number; y: number } | null = null;
-    let bestD = 470;
-    for (const z of zombies) {
-      const d = Math.hypot(z.x - me.x, z.y - me.y);
-      if (d < bestD) {
-        bestD = d;
-        best = z;
+    if (!isInsidePrisonSafezone(me.x, me.y, this.mapTheme, -2)) {
+      const zombies = this.latestSnap?.zombies || [];
+      let best: { x: number; y: number } | null = null;
+      let bestD = 470;
+      for (const z of zombies) {
+        const d = Math.hypot(z.x - me.x, z.y - me.y);
+        if (d < bestD) {
+          bestD = d;
+          best = z;
+        }
       }
+      if (best) return Math.atan2(best.y - me.y, best.x - me.x);
     }
-    if (best) return Math.atan2(best.y - me.y, best.x - me.x);
     const mv = this.input.getNormalizedMove();
     if (Math.hypot(mv.x, mv.y) > 0.1) return Math.atan2(mv.y, mv.x);
     return me.angle;
@@ -1188,6 +1212,7 @@ export class MultiplayerEngine {
       waveBanner: this.waveBanner,
       pickupToast: this.lastToast,
       hurtToken: s.hurtToken,
+      nearVendor: isNearPrisonVendor(meRaw.x, meRaw.y, this.mapTheme),
       stats: { ...s.stats },
       isNewRecord: this.isNewRecord,
     };

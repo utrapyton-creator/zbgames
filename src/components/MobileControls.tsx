@@ -90,7 +90,7 @@ export function MobileControls({
   const empReady = hud.empCooldown <= 0.05;
 
   const btnBase =
-    'flex h-11 w-11 sm:h-12 sm:w-12 flex-col items-center justify-center rounded-xl border text-[9px] font-bold leading-none gap-0.5 backdrop-blur-sm active:scale-95 transition-transform touch-none';
+    'flex h-11 w-11 sm:h-12 sm:w-12 flex-col items-center justify-center rounded-sm border text-[9px] font-bold leading-none gap-0.5 backdrop-blur-sm active:scale-95 transition-transform touch-none';
 
   return (
     <div className="safe-controls-bottom pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-end justify-between gap-2 select-none">
@@ -102,11 +102,11 @@ export function MobileControls({
         onPointerUp={handleStickUp}
         onPointerCancel={handleStickUp}
         aria-label="Joystick de movimento"
-        className="pointer-events-auto relative flex h-24 w-24 sm:h-28 sm:w-28 shrink-0 items-center justify-center rounded-full border-2 border-slate-500/45 bg-slate-950/55 backdrop-blur-sm touch-none"
+        className="pointer-events-auto relative flex h-24 w-24 sm:h-28 sm:w-28 shrink-0 items-center justify-center rounded-full border-2 border-[#4E5244]/65 bg-[#12130F]/65 backdrop-blur-sm touch-none"
       >
-        <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-full border border-slate-600/40" />
+        <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-full border border-[#3C3F34]/65" />
         <div
-          className="absolute h-10 w-10 sm:h-11 sm:w-11 rounded-full border border-sky-300/80 bg-sky-500/50 shadow-lg"
+          className="absolute h-10 w-10 sm:h-11 sm:w-11 rounded-full border border-[#E5A93B]/85 bg-[#E5A93B]/45 shadow-lg"
           style={{
             transform: `translate3d(${knob.x}px, ${knob.y}px, 0)`,
           }}
@@ -125,8 +125,8 @@ export function MobileControls({
             aria-label="Posicionar torreta"
             className={`${btnBase} ${
               hud.turrets > 0
-                ? 'border-cyan-400/70 bg-cyan-950/75 text-cyan-200'
-                : 'border-slate-700/80 bg-slate-900/70 text-slate-500'
+                ? 'border-[#A3B882]/70 bg-[#1C2216]/85 text-[#D7E3BE]'
+                : 'border-[#35382E]/85 bg-[#12130F]/75 text-[#6E6B60]'
             }`}
           >
             <Wrench className="h-3.5 w-3.5" />
@@ -142,8 +142,8 @@ export function MobileControls({
             aria-label="Posicionar mina"
             className={`${btnBase} ${
               hud.mines > 0
-                ? 'border-orange-400/70 bg-orange-950/75 text-orange-200'
-                : 'border-slate-700/80 bg-slate-900/70 text-slate-500'
+                ? 'border-red-500/70 bg-[#241312]/85 text-red-200'
+                : 'border-[#35382E]/85 bg-[#12130F]/75 text-[#6E6B60]'
             }`}
           >
             <Disc className="h-3.5 w-3.5" />
@@ -159,8 +159,8 @@ export function MobileControls({
             aria-label="Ativar pulso EMP"
             className={`${btnBase} ${
               empReady
-                ? 'border-purple-400/70 bg-purple-950/75 text-purple-200'
-                : 'border-slate-700/80 bg-slate-900/70 text-slate-500'
+                ? 'border-[#FB923C]/70 bg-[#26180F]/85 text-[#FDBA74]'
+                : 'border-[#35382E]/85 bg-[#12130F]/75 text-[#6E6B60]'
             }`}
           >
             <Radio className="h-3.5 w-3.5" />
@@ -176,8 +176,8 @@ export function MobileControls({
             aria-label="Lançar granada"
             className={`${btnBase} ${
               hud.grenades > 0
-                ? 'border-amber-400/70 bg-amber-950/75 text-amber-200'
-                : 'border-slate-700/80 bg-slate-900/70 text-slate-500'
+                ? 'border-[#E5A93B]/75 bg-[#251E10]/85 text-[#F5D07B]'
+                : 'border-[#35382E]/85 bg-[#12130F]/75 text-[#6E6B60]'
             }`}
           >
             <Bomb className="h-3.5 w-3.5" />
@@ -193,8 +193,8 @@ export function MobileControls({
             aria-label="Salto rápido"
             className={`${btnBase} ${
               jumpReady
-                ? 'border-sky-400/70 bg-sky-950/75 text-sky-200'
-                : 'border-slate-700/80 bg-slate-900/70 text-slate-500'
+                ? 'border-[#84CC16]/75 bg-[#1B2413]/85 text-[#BEF264]'
+                : 'border-[#35382E]/85 bg-[#12130F]/75 text-[#6E6B60]'
             }`}
           >
             <Zap className="h-3.5 w-3.5" />
@@ -210,8 +210,8 @@ export function MobileControls({
             aria-label="Recarregar arma"
             className={`${btnBase} ${
               hud.activeWeapon.reloading
-                ? 'border-amber-400/70 bg-amber-950/75 text-amber-200'
-                : 'border-slate-500/65 bg-slate-900/75 text-slate-200'
+                ? 'border-[#E5A93B]/75 bg-[#251E10]/85 text-[#F5D07B]'
+                : 'border-[#4E5244]/75 bg-[#181A14]/85 text-[#E7DEC9]'
             }`}
           >
             <RotateCw className={`h-3.5 w-3.5 ${hud.activeWeapon.reloading ? 'animate-spin' : ''}`} />
@@ -228,8 +228,8 @@ export function MobileControls({
           aria-label="Atirar"
           className={`flex h-[82px] w-[82px] sm:h-24 sm:w-24 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full border-2 text-white shadow-xl backdrop-blur-sm transition-transform touch-none ${
             firingActive
-              ? 'scale-95 border-red-300 bg-red-500/85'
-              : 'border-red-400/80 bg-red-600/70'
+              ? 'scale-95 border-red-300 bg-red-600/90'
+              : 'border-red-400/80 bg-red-700/75'
           }`}
         >
           <Crosshair className="h-7 w-7 sm:h-8 sm:w-8" />

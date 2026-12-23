@@ -32,6 +32,175 @@ export function getSectorKey(sx: number, sy: number): string {
   return `${sx},${sy}`;
 }
 
+export const PRISON_SECTOR_SX = 1;
+export const PRISON_SECTOR_SY = 0;
+
+export const PRISON_SAFEZONE = {
+  x: 460,
+  y: -940,
+  w: 2320,
+  h: 1880,
+  wallThick: 34,
+  wallExtrude: 68,
+  towerSize: 72,
+  towerExtrude: 88,
+  gateWidth: 144,
+  westGateY1: -72,
+  westGateY2: 72,
+  southGateX1: 1548,
+  southGateX2: 1692,
+  cx: 1620,
+  cy: 0,
+} as const;
+
+let cachedPrisonObstacles: Obstacle[] | null = null;
+
+/**
+ * Single source of truth for all solid Prison Safezone walls and corner watchtowers.
+ * Always reused directly by map generation, collision physics, projectile checks, and rendering
+ * so walls/hitboxes can never go missing due to sector streaming or caching.
+ */
+export function getPrisonObstacles(mapTheme: MapTheme): Obstacle[] {
+  if (mapTheme === 'classic') return [];
+  if (cachedPrisonObstacles) return cachedPrisonObstacles;
+
+  const p = PRISON_SAFEZONE;
+  const key = getSectorKey(PRISON_SECTOR_SX, PRISON_SECTOR_SY);
+  const wt = p.wallThick;
+  const ts = p.towerSize;
+  const inset = ts - 10; // tower bastion overhangs 10px outward, extending 62px into compound
+  const out: Obstacle[] = [];
+
+  // 4 Corner Guard Watchtowers
+  const towers = [
+    { id: 'nw', x: p.x - 10, y: p.y - 10 },
+    { id: 'ne', x: p.x + p.w - ts + 10, y: p.y - 10 },
+    { id: 'sw', x: p.x - 10, y: p.y + p.h - ts + 10 },
+    { id: 'se', x: p.x + p.w - ts + 10, y: p.y + p.h - ts + 10 },
+  ];
+  for (const tw of towers) {
+    out.push({
+      id: `${key}-pt-${tw.id}`,
+      x: tw.x,
+      y: tw.y,
+      w: ts,
+      h: ts,
+      extrude: p.towerExtrude,
+      style: 'prison_tower',
+      sectorKey: key,
+    });
+  }
+
+  // Split each perimeter run into <=180px segments so distance culling never clips wall ends
+  const pushWallRun = (
+    prefix: string,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    horizontal: boolean
+  ) => {
+    const total = Math.round(horizontal ? x2 - x1 : y2 - y1);
+    const count = Math.max(1, Math.ceil(total / 180));
+    const base = Math.floor(total / count);
+    let rem = total - base * count;
+    let cursor = horizontal ? x1 : y1;
+    for (let i = 0; i < count; i++) {
+      const len = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+      out.push({
+        id: `${key}-pw-${prefix}${i + 1}`,
+        x: horizontal ? cursor : x1,
+        y: horizontal ? y1 : cursor,
+        w: horizontal ? len : wt,
+        h: horizontal ? wt : len,
+        extrude: p.wallExtrude,
+        style: 'prison_wall',
+        sectorKey: key,
+      });
+      cursor += len;
+    }
+  };
+
+  pushWallRun('n', p.x + inset, p.y, p.x + p.w - inset, p.y, true);
+  pushWallRun('sl', p.x + inset, p.y + p.h - wt, p.southGateX1, p.y + p.h - wt, true);
+  pushWallRun('sr', p.southGateX2, p.y + p.h - wt, p.x + p.w - inset, p.y + p.h - wt, true);
+  pushWallRun('e', p.x + p.w - wt, p.y + inset, p.x + p.w - wt, p.y + p.h - inset, false);
+  pushWallRun('wt', p.x, p.y + inset, p.x, p.westGateY1, false);
+  pushWallRun('wb', p.x, p.westGateY2, p.x, p.y + p.h - inset, false);
+
+  cachedPrisonObstacles = out;
+  return out;
+}
+
+export const PRISON_SPEED_MULT = 1.38;
+
+export const PRISON_VENDOR = {
+  /** Dedicated Armory booth bay in the South-East corner inside the Prison Safezone */
+  boothX: 2384,
+  boothY: 642,
+  boothW: 326,
+  boothH: 226,
+  /** Solid gunmetal counter hitbox */
+  counter: {
+    id: 'prison-vendor-counter',
+    x: 2436,
+    y: 726,
+    w: 222,
+    h: 46,
+    extrude: 18,
+    style: 'block_slate',
+    sectorKey: getSectorKey(PRISON_SECTOR_SX, PRISON_SECTOR_SY),
+  } as Obstacle,
+  /** Animated arms dealer standing behind the counter facing north */
+  npcX: 2547,
+  npcY: 794,
+  /** Interaction center right in front of the counter */
+  interactX: 2547,
+  interactY: 690,
+  interactRadius: 150,
+} as const;
+
+export function isNearPrisonVendor(x: number, y: number, mapTheme: MapTheme, extraPad = 0): boolean {
+  if (mapTheme === 'classic') return false;
+  if (!isInsidePrisonSafezone(x, y, mapTheme, -2)) return false;
+  const v = PRISON_VENDOR;
+  return Math.hypot(x - v.interactX, y - v.interactY) <= v.interactRadius + extraPad;
+}
+
+export function isInsidePrisonSafezone(x: number, y: number, mapTheme: MapTheme, pad = 0): boolean {
+  if (mapTheme === 'classic') return false;
+  const p = PRISON_SAFEZONE;
+  return x > p.x - pad && x < p.x + p.w + pad && y > p.y - pad && y < p.y + p.h + pad;
+}
+
+export function pushOutOfPrisonSafezone(
+  x: number,
+  y: number,
+  radius: number,
+  mapTheme: MapTheme
+): { x: number; y: number; blocked: boolean } {
+  if (mapTheme === 'classic') return { x, y, blocked: false };
+  const p = PRISON_SAFEZONE;
+  const pad = Math.max(0, radius) + 6;
+  const left = p.x - pad;
+  const right = p.x + p.w + pad;
+  const top = p.y - pad;
+  const bottom = p.y + p.h + pad;
+  if (x <= left || x >= right || y <= top || y >= bottom) {
+    return { x, y, blocked: false };
+  }
+  const dLeft = x - left;
+  const dRight = right - x;
+  const dTop = y - top;
+  const dBottom = bottom - y;
+  const m = Math.min(dLeft, dRight, dTop, dBottom);
+  if (m === dLeft) return { x: left, y, blocked: true };
+  if (m === dRight) return { x: right, y, blocked: true };
+  if (m === dTop) return { x, y: top, blocked: true };
+  return { x, y: bottom, blocked: true };
+}
+
 export function worldToSector(x: number, y: number): { sx: number; sy: number } {
   // Sector [0, 0] is centered at (0, 0), spanning [-SECTOR_SIZE/2, +SECTOR_SIZE/2]
   const half = SECTOR_SIZE * 0.5;
@@ -224,6 +393,15 @@ export function generateSector(
   const obstacles: Obstacle[] = [];
   const footprints: { x: number; y: number; w: number; h: number; enterable: boolean; doorWidth: number; style: ObstacleStyle; id: string }[] = [];
   const allSolidBounds: { x: number; y: number; w: number; h: number }[] = [];
+  if (!isClassic && (sx !== 0 || sy !== 0) && !(sx === PRISON_SECTOR_SX && sy === PRISON_SECTOR_SY)) {
+    // Keep neighboring city sectors from spawning houses, crates, barrels, or trees inside the expanded Prison compound
+    allSolidBounds.push({
+      x: PRISON_SAFEZONE.x - 36,
+      y: PRISON_SAFEZONE.y - 36,
+      w: PRISON_SAFEZONE.w + 72,
+      h: PRISON_SAFEZONE.h + 72,
+    });
+  }
   const barrels: ExplosiveBarrel[] = [];
   const loot: LootItem[] = [];
   const props: SectorProp[] = [];
@@ -249,7 +427,7 @@ export function generateSector(
       { ox: -175, oy: 155, style: 'block_slate', w: 110, h: 56, extrude: 26 },
       { ox: 160, oy: 145, style: 'crate_orange', w: 74, h: 72, extrude: 32 },
       { ox: -375, oy: -60, style: 'container_green', w: 64, h: 116, extrude: 30 },
-      { ox: 315, oy: -35, style: 'container_green', w: 64, h: 116, extrude: 30 },
+      { ox: 315, oy: isClassic ? -35 : -185, style: 'container_green', w: 64, h: 116, extrude: 30 },
     ];
     starterPropsObs.forEach((item, idx) => {
       obstacles.push({
@@ -322,6 +500,63 @@ export function generateSector(
       loot.push(spawnLootFn(-278, 308, 'hp', LOOT_META['hp'].amount, key));
       loot.push(spawnLootFn(298, 318, '12G', LOOT_META['12G'].amount, key));
       loot.push(spawnLootFn(360, 318, 'hp', LOOT_META['hp'].amount, key));
+    }
+  } else if (!isClassic && sx === PRISON_SECTOR_SX && sy === PRISON_SECTOR_SY) {
+    // Hand-crafted large Prison Safezone compound exclusively on the city map
+    kind = 'normal';
+    const p = PRISON_SAFEZONE;
+
+    const prisonObs = getPrisonObstacles(mapTheme);
+    for (const po of prisonObs) {
+      obstacles.push(po);
+      allSolidBounds.push({ x: po.x, y: po.y, w: po.w, h: po.h });
+    }
+
+    // Reserve entire compound interior so procedural props/trees never spawn inside
+    allSolidBounds.push({ x: p.x - 16, y: p.y - 16, w: p.w + 32, h: p.h + 32 });
+
+    // Exterior warm guiding lamps flanking the West & South safezone gates
+    const gateLamps = [
+      { x: p.x - 32, y: p.westGateY1 - 24 },
+      { x: p.x - 32, y: p.westGateY2 + 24 },
+      { x: p.southGateX1 - 28, y: p.y + p.h + 34 },
+      { x: p.southGateX2 + 28, y: p.y + p.h + 34 },
+    ];
+    gateLamps.forEach((l, i) => {
+      props.push({ id: `${key}-pgl${i}`, kind: 'lamp', x: l.x, y: l.y, radius: 135, variant: i % 2 });
+    });
+
+    // Dirt road stubs connecting to both gates
+    props.push({
+      id: `${key}-prw`,
+      kind: 'dirt_path',
+      x: originX,
+      y: -64,
+      w: p.x - originX + 12,
+      h: 128,
+      variant: 1,
+    });
+    props.push({
+      id: `${key}-prs`,
+      kind: 'dirt_path',
+      x: p.southGateX1 + 6,
+      y: p.y + p.h - 4,
+      w: p.gateWidth - 12,
+      h: 112,
+      variant: 2,
+    });
+
+    // Safe +HP medkits only inside the giant Prison courtyard (no ammo allowed inside)
+    const prisonLoot: { x: number; y: number; kind: LootKind }[] = [
+      { x: p.cx - 320, y: p.cy + 120, kind: 'hp' },
+      { x: p.cx + 320, y: p.cy + 120, kind: 'hp' },
+      { x: p.cx - 560, y: p.cy - 220, kind: 'hp' },
+      { x: p.cx + 560, y: p.cy - 220, kind: 'hp' },
+      { x: p.cx - 240, y: p.cy + 460, kind: 'hp' },
+      { x: p.cx + 240, y: p.cy + 460, kind: 'hp' },
+    ];
+    for (const item of prisonLoot) {
+      loot.push(spawnLootFn(item.x, item.y, item.kind, LOOT_META[item.kind].amount, key));
     }
   } else {
     // Place 1-3 distinct houses first so each sector feels like a real neighborhood (city map only)
@@ -652,12 +887,23 @@ export function generateSector(
     }
   }
 
-  // Extra starter meadow warm lamps for cozy atmosphere at spawn
+  // Extra starter meadow warm lamps + eastbound road straight to the Prison safezone gate
   if (sx === 0 && sy === 0) {
+    props.push({
+      id: `${key}-prison-road`,
+      kind: 'dirt_path',
+      x: 248,
+      y: -64,
+      w: 204,
+      h: 128,
+      variant: 1,
+    });
     const extraLamps = [
       { x: -102, y: -158 },
       { x: 108, y: -158 },
       { x: -48, y: 128 },
+      { x: 356, y: -64 },
+      { x: 356, y: 64 },
     ];
     extraLamps.forEach((l, i) => {
       props.push({ id: `${key}-slp${i}`, kind: 'lamp', x: l.x, y: l.y, radius: 130, variant: i % 2 });

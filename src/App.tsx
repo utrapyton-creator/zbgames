@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Loader2, WifiOff } from 'lucide-react';
+import { Loader2, ShoppingBag, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GameOverModal } from './components/GameOverModal';
 import { HelpModal } from './components/HelpModal';
@@ -306,11 +306,19 @@ export default function App() {
 
   const handleOpenShop = () => {
     if (phaseRef.current === 'gameover' || phaseRef.current === 'platform_select' || showMpLobby) return;
+    if (phaseRef.current === 'playing' && mapTheme === 'city' && !hud?.nearVendor) return;
     soundRef.current?.unlock();
     const next: GamePhase = phaseRef.current === 'paused_shop' ? 'playing' : 'paused_shop';
     setPhase(next);
     getActiveEngine()?.setPhase(next);
   };
+
+  useEffect(() => {
+    if (mapTheme === 'city' && phase === 'paused_shop' && hud && !hud.nearVendor) {
+      setPhase('playing');
+      getActiveEngine()?.setPhase('playing');
+    }
+  }, [mapTheme, phase, hud]);
 
   const handleOpenHelp = () => {
     if (phaseRef.current === 'gameover' || phaseRef.current === 'platform_select' || showMpLobby) return;
@@ -445,9 +453,9 @@ export default function App() {
 
       {/* Downed / Respawning banner in Multiplayer */}
       {gameMode === 'multiplayer' && mpSession?.selfDowned && phase === 'playing' && (
-        <div className="pointer-events-none fixed left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-red-500/50 bg-[#0A0F1A]/92 px-6 py-4 text-center backdrop-blur-sm">
+        <div className="pointer-events-none fixed left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-red-500/55 bg-[#160D0C]/92 px-6 py-4 text-center backdrop-blur-sm">
           <div className="font-display text-2xl font-bold text-red-400">VOCÊ CAIU!</div>
-          <div className="mt-1 font-mono-num text-xs text-slate-300">
+          <div className="mt-1 font-mono-num text-xs text-[#E7DEC9]">
             {mpSession.selfReviveProgress > 0
               ? `Aliado revivendo... ${Math.round(mpSession.selfReviveProgress * 100)}%`
               : `Retornando em ${mpSession.selfRespawnTimer}s (ou peça para um aliado se aproximar)`}
@@ -459,7 +467,7 @@ export default function App() {
       {hud?.waveBanner && phase === 'playing' && (
         <div
           key={`wave-${hud.waveBanner.token}`}
-          className={`pointer-events-none fixed left-1/2 z-30 animate-wave-banner rounded-xl border border-red-500/45 bg-[#0A0F1A]/92 px-5 sm:px-6 py-2 shadow-xl backdrop-blur-sm ${
+          className={`pointer-events-none fixed left-1/2 z-30 animate-wave-banner rounded-sm border border-red-500/50 bg-[#160E0D]/92 px-5 sm:px-6 py-2 shadow-xl backdrop-blur-sm ${
             platformMode === 'mobile' ? 'top-36 sm:top-24' : 'top-24'
           }`}
         >
@@ -473,7 +481,7 @@ export default function App() {
       {customToast ? (
         <div
           key={`mp-${customToast.token}`}
-          className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 rounded-lg border border-slate-700/80 bg-[#0A0F1A]/90 px-3.5 py-1.5 font-mono-num text-xs font-bold shadow-lg whitespace-nowrap ${
+          className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 rounded-sm border border-[#383B30] bg-[#141511]/92 px-3.5 py-1.5 font-mono-num text-xs font-bold shadow-lg whitespace-nowrap ${
             platformMode === 'mobile' ? 'bottom-32 sm:bottom-8' : 'bottom-8'
           }`}
           style={{ color: customToast.color }}
@@ -484,7 +492,7 @@ export default function App() {
         hud?.pickupToast && hud.pickupToast.token === activeToastToken && phase === 'playing' && (
           <div
             key={`pickup-${hud.pickupToast.token}`}
-            className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 rounded-lg border border-slate-700/80 bg-[#0A0F1A]/90 px-3.5 py-1.5 font-mono-num text-xs font-bold shadow-lg whitespace-nowrap ${
+            className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 rounded-sm border border-[#383B30] bg-[#141511]/92 px-3.5 py-1.5 font-mono-num text-xs font-bold shadow-lg whitespace-nowrap ${
               platformMode === 'mobile' ? 'bottom-32 sm:bottom-8' : 'bottom-8'
             }`}
             style={{ color: hud.pickupToast.color }}
@@ -501,6 +509,7 @@ export default function App() {
           platformMode={platformMode}
           muted={muted}
           mpSession={gameMode === 'multiplayer' ? mpSession : null}
+          mapTheme={mapTheme}
           onOpenShop={handleOpenShop}
           onOpenHelp={handleOpenHelp}
           onTogglePlatform={handleTogglePlatform}
@@ -515,6 +524,20 @@ export default function App() {
           onTurret={() => getActiveEngine()?.triggerTurret()}
           onMine={() => getActiveEngine()?.triggerMine()}
         />
+      )}
+
+      {/* Floating In-World Prison Weapon Vendor Prompt (city map only, when standing by counter) */}
+      {hud && mapTheme === 'city' && hud.nearVendor && phase === 'playing' && !showMpLobby && (
+        <button
+          type="button"
+          onClick={handleOpenShop}
+          className={`fixed left-1/2 z-30 -translate-x-1/2 inline-flex items-center gap-2 rounded-sm border-2 border-[#E5A93B]/80 bg-gradient-to-r from-[#1A160B]/95 via-[#261E0F]/95 to-[#1A160B]/95 px-4 py-2.5 font-display text-xs sm:text-sm font-bold tracking-wider text-[#F5D07B] shadow-[0_0_26px_rgba(229,169,59,0.32)] hover:scale-[1.03] active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap ${
+            platformMode === 'mobile' ? 'bottom-44 sm:bottom-24' : 'bottom-24'
+          }`}
+        >
+          <ShoppingBag className="h-4 w-4 text-[#E5A93B]" />
+          <span>{platformMode === 'mobile' ? 'ABRIR ARSENAL' : '[E] ABRIR ARSENAL DO VENDEDOR'}</span>
+        </button>
       )}
 
       {/* Mobile Virtual Controls */}
@@ -566,6 +589,7 @@ export default function App() {
       {hud && phase === 'paused_shop' && (
         <ShopModal
           hud={hud}
+          vendorMode={mapTheme === 'city'}
           onClose={handleCloseModal}
           onBuyWeapon={(id) => getActiveEngine()?.buyWeapon(id)}
           onBuyWeaponUpgrade={(id, stat) => getActiveEngine()?.buyWeaponUpgrade(id, stat)}

@@ -80,7 +80,18 @@ import {
   ZOMBIE_ARCHETYPES,
 } from './constants';
 import { InputController } from './input';
-import { generateSector, getSectorKey, worldToSector } from './mapGenerator';
+import {
+  generateSector,
+  getPrisonObstacles,
+  getSectorKey,
+  isInsidePrisonSafezone,
+  isNearPrisonVendor,
+  PRISON_SAFEZONE,
+  PRISON_SPEED_MULT,
+  PRISON_VENDOR,
+  pushOutOfPrisonSafezone,
+  worldToSector,
+} from './mapGenerator';
 import { addProgressionXp, loadProgression, type PlayerSkinId } from './progression';
 import { GameRenderer } from './renderer';
 import { loadMapTheme, saveHighScores, saveMapTheme } from './storage';
@@ -193,6 +204,8 @@ export class GameEngine {
   private toastToken = 1;
   private hurtToken = 0;
   private isNewRecord = false;
+  private wasInPrisonSafezone = false;
+  private lastSafeFireWarn = -10;
 
   private stats: MatchStats = {
     wavesSurvived: 1,
@@ -366,6 +379,14 @@ export class GameEngine {
   public triggerGrenade(): void {
     if (this.phase !== 'playing') return;
     this.sound.unlock();
+    if (isInsidePrisonSafezone(this.player.x, this.player.y, this.mapTheme, -2)) {
+      if (this.elapsedTime - this.lastSafeFireWarn > 1.2) {
+        this.lastSafeFireWarn = this.elapsedTime;
+        this.pickupToast = { label: 'ZONA SEGURA · ARMA TRAVADA', color: '#34D399', token: this.toastToken++ };
+        this.emitHud(true);
+      }
+      return;
+    }
     if (this.player.grenades <= 0) return;
 
     this.player.grenades -= 1;
@@ -1028,7 +1049,25 @@ export class GameEngine {
       return;
     }
 
-    if (code === 'KeyB' && (this.phase === 'playing' || this.phase === 'paused_shop')) {
+    if (
+      (code === 'KeyB' || (code === 'KeyE' && this.mapTheme === 'city')) &&
+      (this.phase === 'playing' || this.phase === 'paused_shop')
+    ) {
+      if (
+        this.mapTheme === 'city' &&
+        this.phase === 'playing' &&
+        !isNearPrisonVendor(this.player.x, this.player.y, this.mapTheme)
+      ) {
+        if (code === 'KeyB') {
+          this.pickupToast = {
+            label: 'LOJA DISPONÍVEL APENAS NO VENDEDOR DA PRISÃO',
+            color: '#FBBF24',
+            token: this.toastToken++,
+          };
+          this.emitHud(true);
+        }
+        return;
+      }
       this.callbacks.onToggleShop();
       return;
     }
@@ -1142,29 +1181,48 @@ export class GameEngine {
       }
     }
 
-    // Movement / dash
+    // Movement / dash (slightly faster inside the giant Prison Safezone only)
+    const inPrisonMove = isInsidePrisonSafezone(p.x, p.y, this.mapTheme, -4);
+    const effectiveSpeed = inPrisonMove ? p.baseSpeed * PRISON_SPEED_MULT : p.baseSpeed;
     if (p.dashTimeLeft > 0) {
       p.dashTimeLeft = Math.max(0, p.dashTimeLeft - dt);
       const lvlIdx = Math.min(JUMP_SPEED_MULT.length - 1, p.jumpLevel - 1);
-      const dashSpeed = p.baseSpeed * JUMP_SPEED_MULT[lvlIdx];
+      const dashSpeed = effectiveSpeed * JUMP_SPEED_MULT[lvlIdx];
       p.x += p.dashDirX * dashSpeed * dt;
       p.y += p.dashDirY * dashSpeed * dt;
     } else {
       const move = this.input.getNormalizedMove();
-      p.x += move.x * p.baseSpeed * dt;
-      p.y += move.y * p.baseSpeed * dt;
+      p.x += move.x * effectiveSpeed * dt;
+      p.y += move.y * effectiveSpeed * dt;
     }
 
     // Obstacle collisions
     for (let i = 0; i < this.cachedObstacles.length; i++) {
       const obs = this.cachedObstacles[i];
-      if (Math.abs(p.x - (obs.x + obs.w * 0.5)) > 160 || Math.abs(p.y - (obs.y + obs.h * 0.5)) > 160) {
+      if (Math.abs(p.x - (obs.x + obs.w * 0.5)) > 180 || Math.abs(p.y - (obs.y + obs.h * 0.5)) > 180) {
         continue;
       }
       const res = resolveCircleRect(p.x, p.y, p.radius, obs);
       if (res.hit) {
         p.x = res.x;
         p.y = res.y;
+      }
+    }
+
+    // Guaranteed solid Prison Safezone perimeter wall & watchtower collision
+    const prisonObs = getPrisonObstacles(this.mapTheme);
+    for (let i = 0; i < prisonObs.length; i++) {
+      const res = resolveCircleRect(p.x, p.y, p.radius, prisonObs[i]);
+      if (res.hit) {
+        p.x = res.x;
+        p.y = res.y;
+      }
+    }
+    if (this.mapTheme !== 'classic') {
+      const cRes = resolveCircleRect(p.x, p.y, p.radius, PRISON_VENDOR.counter);
+      if (cRes.hit) {
+        p.x = cRes.x;
+        p.y = cRes.y;
       }
     }
 
@@ -1198,13 +1256,24 @@ export class GameEngine {
       this.emitHud(true);
     }
 
+    // Prison Safezone entry confirmation toast (city map only)
+    const inPrison = isInsidePrisonSafezone(p.x, p.y, this.mapTheme, -8);
+    if (inPrison && !this.wasInPrisonSafezone) {
+      this.pickupToast = {
+        label: 'PRISÃO · ZONA SEGURA',
+        color: '#34D399',
+        token: this.toastToken++,
+      };
+    }
+    this.wasInPrisonSafezone = inPrison;
+
     // Aiming
     if (this.platformMode === 'pc') {
       const worldMouseX = this.cameraX - this.width * 0.5 + this.input.state.mouseScreenX;
       const worldMouseY = this.cameraY - this.height * 0.5 + this.input.state.mouseScreenY;
       p.angle = Math.atan2(worldMouseY - p.y, worldMouseX - p.x);
     } else {
-      const nearest = this.findNearestVisibleZombie(470);
+      const nearest = inPrison ? null : this.findNearestVisibleZombie(470);
       if (nearest) {
         p.angle = Math.atan2(nearest.y - p.y, nearest.x - p.x);
       } else {
@@ -1224,7 +1293,18 @@ export class GameEngine {
         : this.input.state.justPressedFire || this.input.state.firing;
 
     if (wantsFire && p.fireCooldown <= 0 && p.reloadTimeLeft <= 0) {
-      if (wState.magCurrent > 0) {
+      if (isInsidePrisonSafezone(p.x, p.y, this.mapTheme, -2)) {
+        if (this.elapsedTime - this.lastSafeFireWarn > 1.2) {
+          this.lastSafeFireWarn = this.elapsedTime;
+          this.pickupToast = {
+            label: 'ZONA SEGURA · ARMA TRAVADA',
+            color: '#34D399',
+            token: this.toastToken++,
+          };
+          this.emitHud(true);
+        }
+        p.fireCooldown = 0.2;
+      } else if (wState.magCurrent > 0) {
         this.fireActiveWeapon();
       } else if (wState.reserveAmmo > 0) {
         this.triggerReload();
@@ -1237,6 +1317,7 @@ export class GameEngine {
 
   private fireActiveWeapon(): void {
     const p = this.player;
+    if (isInsidePrisonSafezone(p.x, p.y, this.mapTheme, -2)) return;
     const wState = p.ownedWeapons[p.activeWeaponIndex];
     const wDef = WEAPON_DEFS[wState.id];
     const dmg = getUpgradedDamage(wState.id, wState.damageLevel);
@@ -1440,15 +1521,19 @@ export class GameEngine {
   ): void {
     const arch = ZOMBIE_ARCHETYPES[Math.min(ZOMBIE_ARCHETYPES.length - 1, Math.max(0, level - 1))];
     const isBoss = Boolean(arch.isBoss || opts?.forceBoss);
+    const radius = isBoss ? Math.max(arch.radius, 28) : arch.radius;
+    const safePos = pushOutOfPrisonSafezone(x, y, radius + 24, this.mapTheme);
+    const spawnX = safePos.x;
+    const spawnY = safePos.y;
     const waveScale = 1 + (this.wave - 1) * 0.08;
     const bossHpBoost = opts?.forceBoss ? 1.25 : 1;
     const hp = Math.round(arch.hp * waveScale * bossHpBoost);
     this.zombies.push({
       id: this.nextEntityId++,
-      x,
-      y,
-      angle: Math.atan2(this.player.y - y, this.player.x - x),
-      radius: isBoss ? Math.max(arch.radius, 28) : arch.radius,
+      x: spawnX,
+      y: spawnY,
+      angle: Math.atan2(this.player.y - spawnY, this.player.x - spawnX),
+      radius,
       hp,
       maxHp: hp,
       speed: arch.speed * (1 + (this.wave - 1) * 0.025),
@@ -1533,21 +1618,36 @@ export class GameEngine {
   }
 
   private spawnAirdrop(): void {
+    const p = PRISON_SAFEZONE;
     let ax = this.player.x + 260;
     let ay = this.player.y - 160;
-    for (let attempt = 0; attempt < 20; attempt++) {
+    let found = false;
+    for (let attempt = 0; attempt < 40; attempt++) {
       const a = Math.random() * Math.PI * 2;
-      const dist = 210 + Math.random() * 260;
+      const dist = 210 + Math.random() * 280;
       const cx = this.player.x + Math.cos(a) * dist;
       const cy = this.player.y + Math.sin(a) * dist;
+      if (isInsidePrisonSafezone(cx, cy, this.mapTheme, 64)) continue;
       const blocked =
         this.cachedObstacles.some((o) => circleIntersectsRect(cx, cy, 42, o)) ||
         this.cachedBarrels.some((b) => Math.hypot(b.x - cx, b.y - cy) < 50);
       if (!blocked) {
         ax = cx;
         ay = cy;
+        found = true;
         break;
       }
+    }
+    if (!found && isInsidePrisonSafezone(ax, ay, this.mapTheme, 64)) {
+      const gateOptions = [
+        { x: p.x - 170, y: 0 },
+        { x: p.cx, y: p.y + p.h + 170 },
+      ];
+      const chosen =
+        gateOptions.find((g) => !this.cachedObstacles.some((o) => circleIntersectsRect(g.x, g.y, 42, o))) ||
+        gateOptions[0];
+      ax = chosen.x;
+      ay = chosen.y;
     }
 
     this.airdrop = {
@@ -1823,6 +1923,17 @@ export class GameEngine {
           break;
         }
       }
+      if (!hitWall) {
+        const prisonObs = getPrisonObstacles(this.mapTheme);
+        for (let j = 0; j < prisonObs.length; j++) {
+          const obs = prisonObs[j];
+          if (pr.x >= obs.x && pr.x <= obs.x + obs.w && pr.y >= obs.y && pr.y <= obs.y + obs.h) {
+            hitWall = true;
+            this.spawnParticle(pr.x, pr.y, -pr.vx * 0.12, -pr.vy * 0.12, '#94A3B8', 2.2, 0.16);
+            break;
+          }
+        }
+      }
       if (hitWall) continue;
 
       // Check explosive barrels
@@ -1953,7 +2064,9 @@ export class GameEngine {
       else if (roll < 0.6) kind = '12G';
       else if (roll < 0.8) kind = '7.62';
       else kind = 'hp';
-      this.loot.push(this.createLootItem(z.x, z.y, kind, LOOT_META[kind].amount));
+      if (kind === 'hp' || !isInsidePrisonSafezone(z.x, z.y, this.mapTheme, 12)) {
+        this.loot.push(this.createLootItem(z.x, z.y, kind, LOOT_META[kind].amount));
+      }
     }
 
     const xpReward = z.isBoss ? 130 : z.level >= 5 ? 24 : 10;
@@ -2214,7 +2327,25 @@ export class GameEngine {
         }
       }
 
-      if (dist <= z.radius + targetRadius + 4 && z.attackCooldown <= 0 && z.stunTimer <= 0) {
+      // Prison Safezone anti-zombie barrier (blocks zombies & bosses even during dash/knockback)
+      const prisonPush = pushOutOfPrisonSafezone(z.x, z.y, z.radius, this.mapTheme);
+      if (prisonPush.blocked) {
+        z.x = prisonPush.x;
+        z.y = prisonPush.y;
+        z.kbX = 0;
+        z.kbY = 0;
+        if (z.isBoss && (z.bossChargeTimer ?? 0) > 0) {
+          z.bossChargeTimer = 0;
+        }
+      }
+
+      const targetInsideSafezone = isInsidePrisonSafezone(targetX, targetY, this.mapTheme, 0);
+      if (
+        !targetInsideSafezone &&
+        dist <= z.radius + targetRadius + 4 &&
+        z.attackCooldown <= 0 &&
+        z.stunTimer <= 0
+      ) {
         if (z.explosive) {
           this.killZombie(z);
           continue;
@@ -2271,6 +2402,9 @@ export class GameEngine {
     const keep: LootItem[] = [];
     for (let i = 0; i < this.loot.length; i++) {
       const item = this.loot[i];
+      if (item.kind !== 'hp' && isInsidePrisonSafezone(item.x, item.y, this.mapTheme, 0)) {
+        continue;
+      }
       item.age += dt;
       const dist = Math.hypot(item.x - p.x, item.y - p.y);
       if (dist <= PICKUP_RADIUS) {
@@ -2496,6 +2630,7 @@ export class GameEngine {
       waveBanner: this.waveBanner,
       pickupToast: this.pickupToast,
       hurtToken: this.hurtToken,
+      nearVendor: isNearPrisonVendor(p.x, p.y, this.mapTheme),
       stats: { ...this.stats },
       isNewRecord: this.isNewRecord,
     };

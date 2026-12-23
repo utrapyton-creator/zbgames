@@ -29,7 +29,9 @@ export type ObstacleStyle =
   | 'house_victorian'
   | 'house_greenhouse'
   | 'house_diner'
-  | 'house_stone_keep';
+  | 'house_stone_keep'
+  | 'prison_wall'
+  | 'prison_tower';
 export type SectorKind = 'normal' | 'armazem' | 'corredores' | 'horda';
 export type ShopCategory = 'armas' | 'defesa' | 'municao' | 'esquadrao' | 'melhorias';
 export type HenchmanUpgradeStat = 'damage' | 'fireRate' | 'hp' | 'range';
@@ -450,6 +452,7 @@ export interface HudSnapshot {
   waveBanner: { wave: number; token: number } | null;
   pickupToast: { label: string; color: string; token: number } | null;
   hurtToken: number;
+  nearVendor?: boolean;
   stats: MatchStats;
   isNewRecord: boolean;
 }
