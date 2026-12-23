@@ -319,7 +319,7 @@ export type MpClientMessage =
   | { type: 'leave' };
 
 export type MpServerMessage =
-  | { type: 'welcome'; playerId: string; roomCode: string; color: string; name: string }
+  | { type: 'welcome'; playerId: string; roomCode: string; color: string; name: string; mapTheme?: MapTheme }
   | { type: 'snapshot'; data: MpSnapshotPayload }
   | { type: 'toast'; label: string; color: string }
   | { type: 'waveStart'; wave: number }

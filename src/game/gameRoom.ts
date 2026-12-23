@@ -501,7 +501,14 @@ export class GameRoom {
     };
 
     this.players.set(id, player);
-    sendJson(socket, { type: 'welcome', playerId: id, roomCode: this.code, color: player.color, name: player.name });
+    sendJson(socket, {
+      type: 'welcome',
+      playerId: id,
+      roomCode: this.code,
+      color: player.color,
+      name: player.name,
+      mapTheme: this.mapTheme,
+    });
     this.broadcastToast(`${player.name} entrou na sala!`, player.color);
     sendJson(socket, { type: 'waveStart', wave: this.wave });
     this.sendSnapshot(player);

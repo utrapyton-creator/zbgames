@@ -391,41 +391,50 @@ export function PlatformModal({
 
         {/* Map & Platform Toggles */}
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0F1625]/70 px-3 py-2.5">
-            <span className="text-xs font-semibold text-slate-300">Mapa:</span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMapTheme('city');
-                  onMapThemeChange('city');
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  mapTheme === 'city'
-                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
-                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
-                }`}
-              >
-                <Building2 className="h-3.5 w-3.5" />
-                Cidade
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMapTheme('classic');
-                  onMapThemeChange('classic');
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  mapTheme === 'classic'
-                    ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
-                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
-                }`}
-              >
-                <Box className="h-3.5 w-3.5" />
-                Clássico
-              </button>
+          {gameMode === 'multiplayer' && transport === 'p2p-guest' ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-950/20 px-3 py-2.5">
+              <span className="text-xs font-semibold text-slate-300">Mapa:</span>
+              <span className="text-xs font-bold text-sky-300 whitespace-nowrap">
+                Automático (do Host)
+              </span>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0F1625]/70 px-3 py-2.5">
+              <span className="text-xs font-semibold text-slate-300">Mapa:</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMapTheme('city');
+                    onMapThemeChange('city');
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    mapTheme === 'city'
+                      ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  Cidade
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMapTheme('classic');
+                    onMapThemeChange('classic');
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    mapTheme === 'classic'
+                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Box className="h-3.5 w-3.5" />
+                  Clássico
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0F1625]/70 px-3 py-2.5">
             <span className="text-xs font-semibold text-slate-300">Controles:</span>

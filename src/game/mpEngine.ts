@@ -407,21 +407,33 @@ export class MultiplayerEngine {
     this.sendRaw({ type: 'action', action });
   }
 
+  private syncMapTheme(theme: MapTheme | undefined, notifyIfChanged = false): void {
+    if (!theme || theme === this.mapTheme) return;
+    this.mapTheme = theme;
+    this.localObstacles.clear();
+    this.cachedObstacles = [];
+    this.cachedProps = [];
+    this.activeSectorKey = '';
+    this.ensureObstaclesAround(this.activeSectorX, this.activeSectorY);
+    if (notifyIfChanged) {
+      this.callbacks.onToast(
+        theme === 'classic' ? 'Mapa da sala: Clássico' : 'Mapa da sala: Cidade',
+        '#38BDF8'
+      );
+    }
+  }
+
   private handleServerMessage(msg: MpServerMessage): void {
     switch (msg.type) {
       case 'welcome':
         this.playerId = msg.playerId;
         this.roomCode = msg.roomCode;
         this.gameOverTriggered = false;
+        this.syncMapTheme(msg.mapTheme, this.transportMode === 'p2p-guest');
         this.emitSession();
         break;
       case 'snapshot': {
-        if (msg.data.mapTheme && msg.data.mapTheme !== this.mapTheme) {
-          this.mapTheme = msg.data.mapTheme;
-          this.localObstacles.clear();
-          this.activeSectorKey = '';
-          this.ensureObstaclesAround(this.activeSectorX, this.activeSectorY);
-        }
+        this.syncMapTheme(msg.data.mapTheme, false);
         this.latestSnap = msg.data;
         const me = msg.data.players.find((p) => p.id === this.playerId);
         if (me) {
